@@ -60,6 +60,110 @@ Quest macro generation, deferred updates, Magic Button state, and tooltip behavi
 		table.insert(queue, operation)
 	end
 
+	-- Shared gossip macro authoring helpers.
+	do
+		local escapes = { ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t", ["\\"] = "\\\\" }
+		local decoded = {
+			a = "\a", b = "\b", f = "\f", n = "\n", r = "\r", t = "\t", v = "\v",
+			["\\"] = "\\", ['"'] = '"', ["'"] = "'",
+		}
+
+		-- Escapes a value for the chosen Lua delimiter, preserving literal backslashes and punctuation.
+		local function EscapeMacroLiteral(value, delimiter)
+			-- Uses three digits for a control byte so following digits remain part of the original text.
+			return (value:gsub("[%c\\" .. delimiter .. "]", function(character)
+				if character == delimiter then return "\\" .. character end
+				return escapes[character] or string.format("\\%03d", character:byte())
+			end))
+		end
+
+		-- Escapes a complete command body for a double-quoted database field.
+		function RQE.EscapeMacroString(value)
+			return EscapeMacroLiteral(value == nil and "" or tostring(value), '"')
+		end
+
+		-- Wraps a raw macro body in a paste-ready database entry.
+		function RQE.FormatMacroForDatabase(body)
+			return 'macro = { "' .. RQE.EscapeMacroString(body) .. '" },'
+		end
+
+		-- Quotes the exact NPC or object name for the Lua call inside the macro.
+		function RQE.FormatGossipName(name)
+			local delimiter = name:find('"', 1, true) and "'" or '"'
+			return delimiter .. EscapeMacroLiteral(name, delimiter) .. delimiter
+		end
+
+		-- Reads a single- or double-quoted Lua string and returns its value and closing quote position.
+		function RQE.ReadMacroLiteral(text, first)
+			local delimiter = text:sub(first, first)
+			if delimiter ~= '"' and delimiter ~= "'" then return end
+			local parts, cursor = {}, first + 1
+			while cursor <= #text do
+				local stop = text:find("[\\\r\n" .. delimiter .. "]", cursor)
+				if not stop then return end
+				parts[#parts + 1] = text:sub(cursor, stop - 1)
+				local character = text:sub(stop, stop)
+				if character == delimiter then return table.concat(parts), stop end
+				if character ~= "\\" then return end
+				local code = text:sub(stop + 1, stop + 1)
+				local value = decoded[code]
+				cursor = stop + 2
+				if not value then
+					local digits = text:match("^(%d%d?%d?)", stop + 1)
+					if digits then
+						if tonumber(digits) > 255 then return end
+						value = string.char(tonumber(digits))
+						cursor = stop + 1 + #digits
+					elseif code == "\r" or code == "\n" then
+						local following = text:sub(cursor, cursor)
+						if following ~= code and (following == "\r" or following == "\n") then cursor = cursor + 1 end
+						value = "\n"
+					else
+						-- Lua 5.1 treats a backslash before other punctuation as that literal character.
+						value = code
+					end
+				end
+				parts[#parts + 1] = value
+			end
+		end
+
+		-- Formats a list of gossip indices, retaining their order and any repeated choices.
+		function RQE.FormatGossipOptions(text)
+			if type(text) ~= "string" then return end
+			local indices = {}
+			for field in (text .. ","):gmatch("([^,]*),") do
+				local index = field:match("^[ \t]*(%d+)[ \t]*$")
+				if not index then return end
+				indices[#indices + 1] = index
+			end
+			return table.concat(indices, ", ")
+		end
+
+		-- Locates literal gossip arguments so editing one field preserves the surrounding commands and spacing.
+		function RQE.FindGossipCall(text, startAt)
+			local cursor = startAt or 1
+			while true do
+				local callStart, openParen = text:find("RQE%.SelectMultipleGossipOptions[ \t]*%([ \t]*", cursor)
+				if not callStart then return end
+				local linePrefix = text:sub(1, callStart - 1):match("([^\r\n]*)$")
+				if linePrefix:match("^[ \t]*/run[ \t]+$") or linePrefix:match("^[ \t]*/script[ \t]+$")
+					or linePrefix:match("^[ \t]*$") then
+					local nameStart = openParen + 1
+					local name, nameEnd = RQE.ReadMacroLiteral(text, nameStart)
+					if name then
+						local first, options, after = text:match("^[ \t]*,[ \t]*()(%d[%d, \t]-)()[ \t]*%)", nameEnd + 1)
+						if options and RQE.FormatGossipOptions(options) then
+							return { name = name, nameStart = nameStart, nameEnd = nameEnd,
+								options = options, optionsStart = first, optionsEnd = after - 1 }
+						end
+					end
+				end
+				cursor = openParen + 1
+			end
+		end
+	end
+	-- End shared gossip macro authoring helpers.
+
 
 --------------------------------------------------
 -- #2. ✅ Macro Validation & Magic Button State
@@ -377,7 +481,7 @@ Quest macro generation, deferred updates, Magic Button state, and tooltip behavi
 		end
 		if #sources == 0 then sources[1] = { kind = "npc", name = "", id = "x99" } end
 		emit("\t\t\tnpcs = {")
-		for index, source in ipairs(sources) do
+		for _, source in ipairs(sources) do
 			local id = type(source.id) == "number" and string.format("%.0f", source.id)
 				or ('"' .. EscapeText(source.id) .. '"')
 			local metadata = source.hostile == true and ", hostile = true" or ""
@@ -385,9 +489,8 @@ Quest macro generation, deferred updates, Magic Button state, and tooltip behavi
 				metadata = metadata .. ", auction = " .. tostring(source.auction)
 			end
 			if source.show3D then metadata = metadata .. ", show3D = true" end
-			local separator = index < #sources and "," or ""
-			emit(string.format('\t\t\t\t{ %s = "%s", id = %s%s }%s',
-				source.kind, EscapeText(source.name), id, metadata, separator))
+			emit(string.format('\t\t\t\t{ %s = "%s", id = %s%s },',
+				source.kind, EscapeText(source.name), id, metadata))
 		end
 		emit("\t\t\t},")
 	end
