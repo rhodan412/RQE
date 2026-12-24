@@ -1,3 +1,252 @@
+12.1.7.0 (2026.12.24)
+
+	**HIGHLIGHTS**
+		- Use Object Hyperlink in the Contribution menu to look up an object by ID and copy its 3D model or 2D picture link. New lookups start in 3D.
+		- Both Contribution pickup editors now follow your NPC target by default and can also copy 2D or 3D objects with catalog names, custom names, or the x99 placeholder.
+		- Contribution's Descriptions menu previews and copied descriptions now start directly with the instruction.
+		- Contribution descriptions now show a wrapped preview and simpler count and ground-item controls. Defeat & Loot groups the three loot presets and can add a separate item to use near the body.
+		- Description templates can capture a waypoint and add notes. Speak with NPC accepts dialogue text, Purchase offers Merchant or Auction House, and Weaken NPC accepts a health threshold and warning.
+		- Notes and warnings now appear in red in every Contribution description preview and copied description.
+		- Text buttons in Contribution description dialogs now fit their labels inside the themed borders.
+		- Defeat & Loot now opens with Collect a quantity and Objective remaining selected.
+		- Weaken NPC now offers Interact, Use Item, and Cast Spell as the next action, with Use Item selected by default.
+		- All three Weaken NPC actions now accept an objective remaining or fixed target count.
+		- Weaken NPC descriptions omit the number when the fixed target count is one.
+		- Merchant and Auction House descriptions omit the number when the fixed purchase count is one.
+		- Use Item on Object/NPC descriptions omit the number when the fixed target count is one.
+		- Contribution's Macros flyout now puts related templates in one dialog with mode choices. Retail shares a Look and Object Interact entry, while Classic and TBC keep their separate icons and entries.
+		- Simple Use and Use on Target now show the entered item's tooltip. The regular Turn In Quest macro remains in the flyout, and Multi Window is available in the Step Editor.
+		- Every Contribution macro dialog now shows a live, multiline preview above its copy field.
+		- Speak to Object can fill its name from a catalog Object ID, accept a manual name, or use a blank name. The flyout's NPC-then-object mode was removed.
+		- Interact or Speak (NPC/Object) now names both target types in the Macros flyout and dialog title.
+		- Merchant purchase descriptions use a fixed quantity. The standalone Auction House macro offers Fixed count and Objective remaining.
+		- Purchase descriptions can show a matching macro to copy using the item, source, target, and count already entered.
+		- Every Contribution description now offers one matching macro to copy. Defeat & Loot uses the selected NPC and can include the follow-up item, and Speak with NPC accepts optional gossip choices.
+		- Ground collection and travel descriptions now offer description text only. Turn In Quest offers a matching macro for NPC turn-ins.
+		- Weaken NPC follow-ups can run on each press by default. Enable Require Shift for follow-up to add that instruction to both the description and the macro.
+		- Weaken NPC now opens with Interact selected.
+		- Cast Spell on Object/NPC can copy an indented macroArray for a player spell, main action bar button, or extra action button. Open it from Descriptions or Macros.
+		- Matching macros in description popups now show a live command preview above the copy field.
+		- Player Spell/Ability descriptions now start with Cast or Use in sentence case.
+		- Click a Contribution macro preview and press Ctrl+C to copy its commands for in-game testing.
+		- Use the parchment button to enable copying from a Contribution macro preview. The lower database field grows to fit wrapped Lua.
+		- Turn In Quest now offers NPC or RQE addon and RQE addon in the Contribution Descriptions flyout.
+		- Step Editor and Sandbox exports now put a comma after every pickup source, so you can paste the list and append another entry.
+		- Contribution macros preserve quoted NPC nicknames in the command preview and database copy. Choose Speak, then target another NPC to queue dialogue before switching targets.
+		- Look up NPC or object coordinates in the Contribution menu and copy the pickup or step snippet. Use Previous and Next to browse multiple saved positions.
+		- Target an NPC with saved coordinates to fill its ID automatically, or type an ID yourself. Both copy fields now include every saved map and continent point for the selected NPC or object.
+		- The NPC and object coordinates window grows or shrinks to fit both copy fields. Long lists scroll when the window reaches the available screen height.
+		- NPC and object coordinate lookups open on Current game version. Choose All versions to copy every saved position for the same ID.
+		- Quest steps can recognize the same location by map ID or area name and keep exit directions visible until both have changed.
+		- Hybrid navigation on Retail, Season of Discovery, and TBC Anniversary restores missing TomTom waypoints and avoids repeatedly replacing an unchanged destination. Automatic and Manual retain their existing behavior.
+		- Quest Helper and Quest Tracker tooltips now show Guided, Partial, Live or Unknown beside the quest ID. Smart Tracking lets you show coverage above the objectives of the focused quest or all tracked quests.
+		- Quest coverage now appears on all tracked quests by default. Round markers work with fonts that previously showed a square. Smart Tracking still offers a focused-only option.
+		- Hover a quest ID, name or tracked objective to see "What am I missing?" with current step progress, item shortfalls, location checks or turn-in readiness.
+		- When a step offers several ways forward, numbered options keep items needed together in the same group.
+		- Right-click a quest ID or name to create or edit a personal note shared across characters. Hover the quest to see a short preview.
+		- Return to Previous Quest in the Quest Helper header switches back to your character's last available quest. You can see its name and ID before switching.
+		- Return to Previous Quest now shows a gold scroll with a curved blue arrow, making it easier to distinguish from step and waypoint controls in every theme.
+		- "What am I missing?" now matches the remaining count in your guide when a step advances before you collect the last item.
+		- Return to Previous Quest now pairs a curved arrow with a quest exclamation mark in the colors of each of the ten non-Basic themes, including RQE_Themes.
+		- Scarlet Crusade uses the Round Table return arrow when RQE runs alone. Enable RQE_Themes to see its red-and-gold version.
+		- Right-click a quest to open the Quest Shopping List. Compare missing supplies for that quest, its current step or your tracked quests, then Shift-click an item to link it in chat or fill the Auction House search.
+		- With Auctionator installed, choose which supplies to send and replace the same RQE list with the missing quantities.
+		- Return to Previous Quest now restores an active quest's watch before switching. If the quest is gone or cannot be tracked, the current helper stays in place.
+		- The shopping list now shows your quest progress under Have and the full goal under Need. It updates as you collect items.
+		- Create RQE Shopping List in Auctionator now opens Shopping and selects RQE when the Auction House is open.
+		- Open the Quest Shopping List from the coin-purse button beside the Step Editor or Search. Contribution still includes waypoint comments in generated descriptions.
+		- Search for missing supplies at the Auction House with RQE (temporary). Auctionator reuses the temporary list and keeps your saved lists intact.
+		- Tracked Quests now shows combined shopping needs on Retail and Forever and updates as you track or untrack quests on all four clients. No bank visit is needed.
+		- Shopping list messages now distinguish problems reading tracked quests, objective progress and bag counts.
+
+	Buttons.lua
+		- Added an optional header control beside Contribution when visible or Settings otherwise. Included its width in the title and navigation layout so the step and waypoint controls can move to the second row without overlapping the return button. (2026.12.22.1752)
+		- Check the return button's current anchor when laying out the header. Switching back to Basic can clear that anchor, so restore it beside Contribution or Settings even when the neighboring button has not changed. (2026.12.22.1806)
+		- Replaced the manual waypoint capture shortcut with the optional shopping launcher on all clients. Include it in the header width and anchor it beside the visible Contribution Step Editor or Search, including after a theme change. (2026.12.23.0942)
+
+	Client_Classic/Core.lua
+		- Updated CheckDBZoneChange to match each listed map ID or area name independently, so Classic exit steps can wait for both identifiers to clear when a zone transition updates them at different times. (2026.11.25.1120)
+
+	Client_Classic/QuestingModule.lua
+		- Placed optional coverage below the combined map, zone and distance line or the quest type on Season of Discovery. Reset reused objective anchors when virtual focus changes, and added coverage to the tracker quest tooltips and additional quest sections. (2026.12.22.1100)
+		- Added optional step help to Season of Discovery tracker title and objective hovers, including bonus and world quest titles. Pass the hovered quest's own step and keep other objectives visible when only part of the quest is summarized. (2026.12.22.1730)
+
+	Client_Classic/RQEFrame.lua
+		- Used the left side of the existing quest ID footer for guidance on both helper hover targets, including searched quests and virtual selections on Season of Discovery. (2026.12.22.1100)
+		- Shared the resolved quest and objective list with the optional hover section for Classic quest IDs and names. Virtual selection and search results retain their own quest context. (2026.12.22.1730)
+
+	Client_Classic/WaypointManager.lua
+		- Routed automatic Hybrid requests through MaintainHybridWaypoint before the delayed resolver, so repeated checks reuse or repair the displayed step's DB destination. Preserved manual previews, ordered-route ownership, and Blizzard direction routing; Automatic and Manual bypass the new path. (2026.11.26.1955)
+
+	Client_TBC/Core.lua
+		- Updated CheckDBZoneChange to match each listed map ID or area name independently, so TBC exit steps can wait for both identifiers to clear when a zone transition updates them at different times. (2026.11.25.1120)
+
+	Client_TBC/QuestingModule.lua
+		- Inserted optional coverage after the last visible location or type line in the TBC tracker. Rebuilt objective anchors when virtual focus moves, and connected quest tooltips and additional quest sections to the shared labels. (2026.12.22.1100)
+		- Connected TBC Anniversary tracker titles and objectives to the optional hover summary. Use the tracked row's step when another quest has virtual focus and retain the standard objective text for incomplete summaries. (2026.12.22.1730)
+
+	Client_TBC/RQEFrame.lua
+		- Passed the TBC helper's resolved quest and database entry to the optional coverage footer so quest ID and name hovers follow the current search or virtual selection. (2026.12.22.1100)
+		- Passed the TBC helper's quest data and objective list to the optional section for both quest ID and name. Keep the searched description and objective fallback when live data is unavailable. (2026.12.22.1730)
+
+	Client_TBC/WaypointManager.lua
+		- Routed automatic Hybrid requests through MaintainHybridWaypoint before the delayed resolver, so repeated checks reuse or repair the displayed step's DB destination. Preserved manual previews, ordered-route ownership, and Blizzard direction routing; Automatic and Manual bypass the new path. (2026.11.26.1955)
+
+	ConfigTheme.lua
+		- Let the optional guidance module register tooltip, tracker and focused-only controls under General > Smart Tracking in both settings interfaces. Omitting the module removes the controls. (2026.12.22.1100)
+
+	Core.lua
+		- Updated CheckDBZoneChange to match each listed map ID or area name independently, so Retail exit steps can wait for both identifiers to clear when a zone transition updates them at different times. (2026.11.25.1120)
+
+	EventManager.lua
+		- Added the CRAFTINGORDERS_CAN_REQUEST event function to update the RQEFrame and RQEQuestFrames when part of a crafting order is fulfilled for the profession weekly quests (2026.12.24.1358)
+
+	HybridNavigation.lua
+		- Added MaintainHybridWaypoint to keep automatic Hybrid upkeep on the displayed DB destination without entering the legacy clear-and-delay replacement path. Checks combat, frame visibility, coordblock and flight-master ownership, and ordered routes; preserves current-map hotspot priority and delegates Blizzard direction routes to the existing resolver. (2026.11.26.1955)
+
+	QuestActions.lua
+		- Registered Create Personal Note and Edit Personal Note through the shared quest menu provider after login. The selected quest ID stays with the editor even when tracking changes, and optional Contribution links keep their own ordering. (2026.12.22.1752)
+		- Added a reusable themed, scrollable editor backed by RQEDB.global.personalQuestNotes. Reopen saved text across characters and profiles, protect unsaved drafts during quest changes and require confirmation for deletion. Show a short plain-text preview in helper and tracker tooltips. (2026.12.22.1752)
+		- Recorded one previous quest ID in RQECharacterDB using native focus changes or the virtual Classic setter. Ignore searches, repeats and intermediate clears, and use existing theme artwork for the return button and destination tooltip. (2026.12.22.1752)
+		- Checked the character's active quests and task status before switching and again after ordered route confirmation. Block combat, failed or unavailable quests and stale confirmations, and preserve the existing Hybrid selection path where supported. (2026.12.22.1752)
+		- Switched the return button's native textures and themed icon from PreviousWaypoint to PreviousQuest. The new scroll stays centered and uses the same border opacity, hover and pressed states as the other header buttons. (2026.12.22.1806)
+		- Capture the Basic return icon explicitly for the button's normal, hover and pressed textures before applying the selected theme. Switching back to Basic restores the original scroll even if the button was created under another theme. (2026.12.22.1822)
+		- Recheck the destination's live log entry when the player clicks Return to Previous Quest and again after route confirmation. Reject abandoned, turned-in, failed, hidden or reassigned log entries before changing the current selection. (2026.12.22.1859)
+		- Restore and verify the destination's regular, world or Classic manual virtual watch before either normal or Hybrid navigation redraws the helper. Keep active area tasks on their manual tracking path and report refused watches without leaving only the focus pane visible. (2026.12.22.1859)
+
+	QuestGuidance.lua
+		- Classified the effective DatabaseMain entry by its usable numbered steps, including sparse steps. Kept entries without steps Partial unless an active Retail or Forever quest has usable Blizzard waypoint text or coordinates. Missing entries show Unknown. (2026.12.22.1100)
+		- Reused shared palette colors and one label per eligible tracker row. Inserted the label at the existing objective anchor, preserving the tooltip footer and the space available for Quest Helper instructions. (2026.12.22.1100)
+		- Added three profile toggles enabled by default and used the existing coalesced tracker refresh for changes in focus, profile or row settings. Covered virtual Classic selection and clearing without a polling loop. (2026.12.22.1100)
+		- Replaced the font symbol in all four coverage labels with a round texture tinted from the shared palette. The tracker and tooltip footer use the same marker regardless of font support. (2026.12.22.1730)
+		- Changed the focused-only default to off and preserved explicit profile settings. Newly watched quests receive labels in the existing row layout pass, with no extra refresh on focus changes in all-quests mode. (2026.12.22.1730)
+
+	QuestHelpTooltip.lua
+		- Added an on-demand snapshot for the hovered quest using its manual preview, displayed step or tracker step. Use the existing database lookup and native or virtual quest selection without advancing steps, invoking authored conditions or starting timers. (2026.12.22.1730)
+		- Read carried item counts and explicit objective credit, objective thresholds and percentages, zone entry and exit checks, and current turn-in status. Distinguish alternatives from required checks and flag incomplete combinations without summing unrelated targets. (2026.12.22.1730)
+		- Limited the summary to four detail lines with an overflow count. Retain other objectives, completion prompts and search previews, and use quest-log progress when no step check is available. (2026.12.22.1730)
+		- Grouped multiple items within a single alternative and kept overflow from hiding an unshown objective. A satisfied alternative, including a negated inventory check, now suppresses unnecessary shortfalls without suggesting that the player discard an item. (2026.12.22.1733)
+		- For steps that display {objectiveRemaining}, calculate the visible quantity from the live objective total after evaluating the step check. Test Your Strength now shows 152 left at 98/250 while the first step still advances at 249. Preserve intermediate targets for steps without that token, progress bars and satisfied alternatives. (2026.12.22.1822)
+
+	QuestingModule.lua
+		- Connected normal, campaign, world, bonus and task rows to optional coverage on Retail and Forever. Reset world objective anchors on reuse and kept progress bars below the objectives. Added coverage opposite the ID in existing tracker tooltips. (2026.12.22.1100)
+		- Added hover details for watched quest titles and objectives, bonus titles and world quest titles on Retail and Forever. Read the current row step on hover, omit fully repeated objectives and reuse the world quest log index for fallback text. (2026.12.22.1730)
+
+	QuestShoppingList.lua
+		- Registered a separate quest menu action and built a reusable themed window for the clicked quest, current step and combined tracked quests. Read native and virtual watches without changing focus and listen for bag and item data changes only while the window is open. (2026.12.22.1859)
+		- Read positive inventory checks, objective quantities, matching item tags and literal purchase instructions without executing macros or conditions. Count repeated directions once per quest, combine distinct quests and deduct carried stock once. Show item sources and leave alternatives and vendor supplies unchecked by default. (2026.12.22.1859)
+		- Added Shift-click support for active chat and both Auction House search layouts. When Auctionator provides its shopping API, prepare exact searches with missing quantities and replace only the RQE list on request. Recheck selection and availability first to prevent stale, incomplete or empty exports. (2026.12.22.1859)
+		- Preserve full objective totals and count overlapping quest progress and bag stock once. Add separate credit for explicit N+objective checks and coalesce relevant quest updates with bag refreshes while the window is visible. (2026.12.23.0942)
+		- Widened the Create RQE Shopping List in Auctionator button and open the Shopping Lists pane before importing so Auctionator can expand the RQE list. Keep saving the list when the Auction House is closed or tab controls are unavailable. (2026.12.23.0942)
+		- Added a header shortcut that opens the shared window for the displayed quest or the combined tracked list when no active quest is displayed. Frame the existing themed purses tightly for small screens and use a native bag icon in Basic. (2026.12.23.0942)
+		- Switched from saved list imports to Auctionator's MultiSearchAdvanced profession search. Send the selected exact item names and missing quantities so Auctionator opens Shopping, expands its localized RQE temporary list and starts the search. (2026.12.23.1026)
+		- Require an open Auction House and temporary search support. Preserve existing saved lists, warn if a saved list already uses the localized temporary name, and avoid permanent exports when a search is unavailable. (2026.12.23.1026)
+		- Read ordinary and world watches through RQE.API.Client.C_QuestLog so Retail and Forever can build the combined list. Merge Classic virtual watches and count each quest once, even when multiple sources report it. (2026.12.24.0942)
+		- Listen for watch list changes only in the open Tracked Quests view. Compare Classic virtual watch IDs after tracker saves and combine changes with the existing 0.15-second refresh. Discard queued work when the view changes or closes. (2026.12.24.0942)
+		- Report watch lookup failures separately from unavailable objective progress and bag counts. Avoid showing a misleading zero quest count on failure and keep Auctionator searches disabled until the list is complete. (2026.12.24.0942)
+
+	QuestTools.lua
+		- Added a standalone Object Hyperlink dialog to the shared Contribution menu. It looks up the catalog name as the player types, starts with 3D selected, and highlights the generated tag on Enter, Update, or a viewer change. Invalid or unknown IDs clear the result and show an explanation. (2026.11.21.2348)
+		- Shared object ID validation, catalog tag formatting, and the two viewer controls with the existing Object viewer and interaction GUID panel so both Contribution tools use the same link syntax. (2026.11.21.2348)
+		- Renamed the standalone pickup table action and added the same editor to the middle Quest contribution snippets field. Both reset to NPC mode on open and follow target changes while NPC mode is selected. The middle Update and Update All buttons apply the current pickup choice. (2026.11.22.0027)
+		- Added 2D and 3D object choices that resolve the entered ID through the client catalog and allow a manual name to be applied with Update. Blank IDs and the Use x99 checkbox generate a placeholder without a viewer. Only numeric 3D objects emit show3D = true. (2026.11.22.0027)
+		- Removed the leading exclamation marker from the Contribution description preview and copy text at the dropdown boundary. Both use the same cleanup before inserting fields, preserving counts, links, color codes, and punctuation within the instruction. The Step Editor continues to receive its original shared templates. (2026.11.22.1238)
+		- Added a scrollable wrapped preview and a layout for the Descriptions flyout that shows the fixed-count field only in Fixed count mode. Ground collection uses one Item only, 2D picture, or 3D model choice and retains the object draft when the preview is hidden. (2026.11.22.1307)
+		- Grouped the single drop, quantity, and until-drop templates under Defeat & Loot. Preset changes preserve the NPC, item, and fixed count drafts. The optional follow-up item uses its own name lookup and reference, and the standalone near-body action labels its item separately. (2026.11.22.1307)
+		- Added optional dialogue, merchant and auction wording, capture and clear controls for a titled current-position waypoint, and a second paragraph for notes or warnings. Weaken NPC accepts an optional health percentage. The renderer keeps generated links and authored quotes intact in copied Lua. (2026.11.22.1307)
+		- Applied the red warning color to the optional note paragraph in every Descriptions flyout template. The separate follow-up item keeps its usual item link styling. (2026.11.22.1319)
+		- Sized description action buttons from their labels and the visible width of the themed artwork. The waypoint title field ends before the resized position button, and other tools restore the shared buttons to their regular widths. (2026.11.22.1339)
+		- Selected the quantity preset for Defeat & Loot on open and used its wording in the flyout tooltip so it matches the initial copy text. (2026.11.22.1339)
+		- Added mutually exclusive Weaken NPC follow-up choices. Item and spell modes reuse the existing name lookups, keep separate ID drafts, and generate links for the same target and optional health threshold. Leaving item mode invalidates pending item lookups. (2026.11.22.1339)
+		- Reused the Descriptions count control for Weaken NPC and inserted the gold count directly before the target in every action. Objective remaining is the default, and a fixed count carries across Interact, Use Item, and Cast Spell. (2026.11.22.1350)
+		- Omitted the count and its trailing space from Weaken NPC instructions when Fixed count is one. Interact, Use Item, and Cast Spell still show larger fixed counts and the Objective remaining token. (2026.11.22.1403)
+		- Removed the fixed count and its trailing space before the item link when purchasing one item from a merchant or the Auction House. Both the preview and copied description still show larger fixed counts and the Objective remaining token in gold. (2026.11.22.1516)
+		- Applied single-count omission to Use Item on Object/NPC for NPC, 2D object, and 3D object targets. The preview and copied description keep the gold count for larger fixed quantities and Objective remaining. (2026.11.22.1518)
+		- Grouped the Kill, Kill and Use Item, Kill or Interact/Speak, Interact or Speak, Look At/Near NPC, Purchase Item, and Use Item presets in the shared Macros flyout. Each group requires matching tooltip item IDs. This keeps Look and Object Interact separate when their client icons differ and preserves the selected recipe's targeting and marker commands. (2026.11.22.2113)
+		- Added mode choices to the copy dialog and show only the fields used by the active recipe. Switching modes retains shared item, quantity, object, and gossip drafts and keeps captured dual targets in their matching slots. A blank optional object name selects unnamed-object behavior. (2026.11.22.2113)
+		- Linked the Simple Use and Use on Target tooltip to the entered Item ID while retaining localized item names in their use commands. Removed the Multi Window row from the Contribution flyout while retaining the underlying Step Editor recipe. (2026.11.22.2113)
+		- Added a scrollable command preview to the shared macro copy dialog. The preview and the copy field use the same resolved macro body, keeping command breaks, quotes, and marker syntax in sync through mode changes and input updates. (2026.11.22.2221)
+		- Added live Catalog lookup to macro dialogs that accept an object name. Changing the ID clears stale names, and a lookup miss waits for a manual name or a cleared ID before restoring the preview and copy text. Speak to Object can still use an intentional blank name. (2026.11.22.2221)
+		- Removed Target NPC, then Speak to Object from the Interact or Speak group and from the fallback flyout rows, so the flyout no longer offers the mode that can use the nearby NPC as the object gossip target. (2026.11.22.2221)
+		- Renamed the shared macro group to Interact or Speak (NPC/Object) so the flyout row, hover title, and copy dialog identify both target types. (2026.11.22.2231)
+		- Added Fixed count and Objective remaining choices to the standalone Auction House recipe. Objective remaining omits the quantity argument from the preview and copied macro. The fixed quantity draft is available when switching back. (2026.11.23.1503)
+		- Made the Merchant purchase description default to Fixed count and hide Objective remaining. Auction House keeps its selected count mode, and switching sources retains an entered fixed quantity. (2026.11.23.1503)
+		- Added a collapsed Show matching macro option to purchase descriptions. Its read-only copy field uses the existing merchant or Auction House recipe and waits for required fields before showing the generated Lua. (2026.11.23.1503)
+		- Expanded Show matching macro to every description popup. Selects a single recipe from the active description, target type, and authored fields, and refreshes the read-only copy line or missing-input message when those fields change. (2026.11.23.1543)
+		- Matched all Defeat & Loot presets to the single-target Kill recipe or Kill and Use Item when a follow-up resolves. Gave Speak with NPC an optional numeric gossip list that defaults to 0 and applies only to the generated macro. (2026.11.23.1543)
+		- Generates waypoint macros for Travel and Collect Items from Ground from the captured map position. Uses the extra action button for Cast Spell and shows when an object or weakened NPC needs a manual follow-up. (2026.11.23.1543)
+		- Hid matching macro controls and removed their recipes for Travel, Collect Items from Ground, and object turn-ins. Switching a turn-in to either object mode releases focus from the macro field. Returning to NPC restores the current dialog's toggle selection. (2026.11.23.1658)
+		- Made Shift optional for Weaken NPC item and spell follow-ups and kept the living-target check in both modes. The checkbox adds the Shift modifier and the Holding Shift description text together, while preserving existing count and health wording. (2026.11.23.1658)
+		- Set the same Interact default for the Weaken NPC dialog and its flyout tooltip. The initial description instructs the player to interact, and its matching macro targets and marks the NPC. Item and spell controls appear when their respective follow-up is selected. (2026.11.23.1708)
+		- Added three exclusive Cast Spell on Object/NPC ability sources, with Extra Action Button selected initially. The description uses Cast or Use for player abilities, accepts a main action bar button number, and includes the linked target and count when supplied. The Macros flyout opens the same controls directly for macro authoring. (2026.11.23.1732)
+		- Generates one macroArray entry for Cast Spell with the entered tooltip spell ID and its resolved icon file ID. Uses the selected source's targeting commands for NPCs and leaves object aiming to the player. Literal tabs and line breaks align the copy block with quest step fields. (2026.11.23.1732)
+		- Added a wrapped matching macro preview between the toggle and copy field in description popups. The preview displays raw resolved commands, expands to fit them, and scrolls when it reaches its maximum height. The Cast Spell copy field expands to hold the multiline macroArray block. (2026.11.23.1732)
+		- Used sentence case for the Player Spell/Ability verb in the shared description renderer, so the preview and copied Lua start with Cast or Use. (2026.11.23.1740)
+		- Exposed the description macro resolver to the Contribution Step Editor. It returns standard macro commands or a structured macroArray, so the flyout and Step Editor share the same matching rules and spell metadata. (2026.11.23.1812)
+		- Made the resolved macro preview a scrollable, read-only copy field in Descriptions and Macros. Clicking selects the raw commands, including line breaks and literal punctuation. The lower field continues to supply the database snippet. (2026.11.23.1824)
+		- Added a larger parchment toggle to the left of the narrower macro preview. New popups start with plain commands. Enabling copying shows the border and selects the raw commands, and collapsing or closing the preview resets copy mode. (2026.11.23.1908)
+		- Sized the lower macro and macroArray copy fields from the available width and wrapped text. Reflowed the controls below them and kept the serialized tabs, line breaks, and punctuation for pasting into the database. (2026.11.23.1908)
+		- Added two Turn In Quest target choices between NPC and the object choices. NPC or RQE addon keeps the live NPC fields and the existing turn-in macro while adding the addon instruction. RQE addon generates the location-free instruction and hides target fields and matching macro controls. (2026.11.23.1930)
+		- Updated the Contribution button's macro and matching-description previews to use the shared gossip argument reader and formatter. The speak-then-target recipe keeps the speaker and second target independent when either name or the gossip choices change. (2026.11.24.1715)
+		- Added an NPC and object ID lookup with separate pickup and step copy fields. Changing the type, ID, or selected position refreshes both fields from the same Contribution record. Unknown IDs clear both fields. (2026.11.24.1943)
+		- Replaced position paging with two scrollable fields that copy the complete pickup or step block with database indentation. NPC mode reads the current target on open and follows target changes. Object mode keeps the typed ID when targeting changes. (2026.11.24.2131)
+		- Restricted target auto-fill to NPCs with usable coordinate records. Switching to an unknown target clears the previous automatic result and leaves the field available for manual entry. (2026.11.24.2134)
+		- Sized the lookup window and its two panels from the wrapped pickup and hotspot snippets. The second heading follows the first panel, and shorter fields leave room for longer ones. The lookup refits on target, ID, display size, and UI scale changes while preserving full copy text. (2026.11.24.2145)
+		- Added Current game version and All versions choices to the coordinate window. Switching views refreshes both pickup and step snippets for the selected NPC or object, and targeting an NPC uses the same selection. (2026.11.24.2229)
+
+	RQE-Camelot.TOC
+		- Loaded QuestGuidance.lua after the shared configuration so Forever can display authored and live coverage independently of Retail's TOC. (2026.12.22.1100)
+		- Loaded QuestHelpTooltip.lua for Forever so step details can be disabled independently of the coverage indicators. (2026.12.22.1730)
+		- Loaded the optional QuestActions.lua after QuestTools.lua on Forever so notes and previous quest selection work without Hybrid Navigation. (2026.12.22.1752)
+		- Loaded the optional QuestShoppingList.lua on Forever after the shared menu tools to support step and watched quest shopping without requiring Auctionator. (2026.12.22.1859)
+
+	RQE-Classic.toc
+		- Loaded the optional guidance module after the Season of Discovery palette for shared tooltip and virtual tracker coverage. (2026.12.22.1100)
+		- Loaded the shared QuestHelpTooltip.lua for Season of Discovery to support current-step help with virtual supertracking. (2026.12.22.1730)
+		- Enabled QuestActions.lua for Season of Discovery so account-wide notes and character-specific previous quest selection work with virtual supertracking. (2026.12.22.1752)
+		- Enabled QuestShoppingList.lua as a separate entry on Season of Discovery so the list can include virtual watches and use the Classic auction search field. (2026.12.22.1859)
+
+	RQE-Tbc.toc
+		- Loaded the optional guidance module after TBC configuration so virtual tracking uses the same coverage controls and colors. (2026.12.22.1100)
+		- Loaded the optional QuestHelpTooltip.lua on TBC Anniversary so the helper and tracker can use the same hover calculations. (2026.12.22.1730)
+		- Loaded QuestActions.lua after the TBC Anniversary quest menu provider and before helper creation to support notes and the virtual return button. (2026.12.22.1752)
+		- Added QuestShoppingList.lua to TBC Anniversary for virtual quest selections, carried counts and optional Auctionator exports. (2026.12.22.1859)
+
+	RQE.toc
+		- Updated interface/version# (2026.12.01.2106)
+		- Loaded QuestGuidance.lua after Retail configuration. Commenting out this entry omits the feature while retaining the existing helper and tracker. (2026.12.22.1100)
+		- Loaded QuestHelpTooltip.lua as a separate Retail entry so distribution builds can omit the hover section without disabling coverage. (2026.12.22.1730)
+		- Added QuestActions.lua as a separate Retail entry so notes and previous quest selection can be omitted independently of the guidance and requirement tooltips. (2026.12.22.1752)
+		- Loaded QuestShoppingList.lua on Retail after the quest menu tools so the shopping window and modern Auction House integration can be omitted independently. (2026.12.22.1859)
+
+	RQEDatabase.lua
+		- Updated several quests for Retail WoW. (2026.12.24.1358)
+
+	RQEFrame.lua
+		- Added optional coverage beside the existing quest ID for both ID and name hovers on Retail and Forever. Reused the displayed quest entry so previews stay independent of an unrelated active quest. (2026.12.22.1100)
+		- Added the optional step summary below the quest title and Warband status on ID and name hovers. Reuse the current objective list on Retail and Forever and skip the original block only when its information is already visible. (2026.12.22.1730)
+		- Removed the Retail and Forever header's manual waypoint launcher creation. Contribution continues to capture waypoints automatically and generate commented coordinates independently. (2026.12.23.0942)
+
+	RQEMacro.lua
+		- Updated PrintQuestPickupSources to end every row in the exported npcs array with a comma, including the last row and the blank pickup placeholder. Step Editor, Sandbox, and printed quest output share this format. (2026.11.24.1520)
+		- Added shared helpers to quote NPC names in gossip commands, read either Lua quote style, validate ordered option indices, and escape a completed macro for database export. Argument positions let authoring tools update a name or option list without rebuilding unrelated commands. (2026.11.24.1715)
+
+	UITheme.lua
+		- Reused the search-box border renderer to apply the bundled Azure & Gold corners and accents to enabled macro previews independently of the active theme. (2026.11.23.1908)
+		- Resolve PreviousQuest from RQE's shared artwork before applying theme-specific icon paths. Basic, bundled themes and RQE_Themes can use the same scroll while retaining their own button surrounds. (2026.12.22.1806)
+		- Resolve PreviousQuest by the selected theme key so all four bundled styles and six RQE_Themes styles use their own return artwork, including themes that share an icon prefix. Keep the textures in RQE for compatibility with existing theme packs and retain the native fallback for Basic and unknown themes. (2026.12.22.1822)
+		- Read the return icon from each theme's registered textures. Azure & Gold, Astral Cartographer and Round Table supply their own icons. Scarlet Crusade shares the Round Table icon until the theme pack supplies its dedicated artwork. Basic and themes without a return icon keep the original scroll. (2026.12.22.1831)
+		- Registered the shopping shortcut for header border opacity and applied per-button texture coordinates on theme changes so the small purse fills its frame while the Magic Button retains its full purchase artwork. (2026.12.23.0942)
+
+	WaypointManager.lua
+		- Routed Retail automatic Hybrid requests through MaintainHybridWaypoint before coordinate resets and delayed routing. Repeated evaluations reuse a live DB destination or restore a missing pin while preserving preview behavior and Blizzard portal directions; Automatic and Manual retain the original dispatcher path. (2026.11.26.1955)
+
+	WPUtil.lua
+		- Made EnsureWaypointForSupertracked validate cached Hybrid waypoints against the provider for legacy coordinates and continent-only hotspots as well as current-map hotspots. Clears stale creation caches to permit recovery after arrival, retains matching live destinations, and refreshes changed step labels at the same coordinates. Existing Automatic and Manual cache behavior is unchanged. (2026.11.26.1955)
+		- Made Waypoints:Replace reuse an identical live TomTom destination and title during Hybrid upkeep before clearing any pin. Changed coordinates or labels and missing waypoints still install normally; explicit waypoint options and manual flight-master placement keep their original replacement behavior, and arrival distances are unchanged. (2026.11.26.1955)
+		- Preserved the selected continentID in both cached and completed SelectBestHotspot returns during Hybrid navigation, allowing repeated continent-only waypoint requests to keep resolving the same destination. Automatic and Manual retain their existing selector returns. (2026.11.26.1955)
+
+
 12.1.5.5 (2026.11.22)
 
 	**HIGHLIGHTS**
