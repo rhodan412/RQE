@@ -980,8 +980,107 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 		["Use Item on Object/NPC"] = "NPCNAME",
 		["Turn In Quest"] = "NPC",
 	}
+	local descriptionOmitSingleCount = {
+		["Purchase Item from Merchant/Auction House"] = true,
+		["Use Item on Object/NPC"] = true,
+	}
 	local descriptionTargetMarker = "\001target\001"
 	local itemOnlyStatus = "Using the item-only description."
+	local defaultWeakenAction = "interact"
+	local weakenCountSlot = "|cFFffcc33{objectiveRemaining}|r"
+	local weakenItemPlaceholder = "{item:ITEMID:ITEMNAME}"
+	local weakenSpellPlaceholder = "{spell:SPELLID:SPELLNAME}"
+	local defeatLootPresets = {
+		["Kill Single Mob +Loot single item"] = "single",
+		["Kill Multiple mobs and loot multiple items"] = "count",
+		["Kill Mob until looting an item"] = "drop",
+	}
+	local contributionMacroGroups = {
+		{ name = "Kill", options = {
+			{ "Single target", "Kill macro" },
+			{ "Priority targets", "Priority Kill Macro" },
+		} },
+		{ name = "Kill and Use Item", options = {
+			{ "Single target", "Kill and Use Item Macro" },
+			{ "Priority targets", "Priority Kill and Use Item Macro" },
+			{ "Kill or Speak", "Kill or Speak and Use Item Macro" },
+		} },
+		{ name = "Kill or Interact / Speak", options = {
+			{ "Interact", "Kill or Interact Macro", secondaryLabel = "Interact" },
+			{ "Speak", "Kill or Speak Macro" },
+		} },
+		{ name = "Interact or Speak (NPC/Object)", optionalObjectName = true, options = {
+			{ "Interact with NPC", "Interact Macro" },
+			{ "Speak with NPC", "Speak with Target Macro" },
+			{ "Speak to Object", "Speak to Unknown Object Macro", alias = "Speak to Object Macro" },
+			{ "Speak, then target another NPC", "Speak, then target another NPC" },
+		} },
+		{ name = "Look At/Near NPC", options = {
+			{ "Look At/Near NPC", "Look At/Near NPC" },
+			{ "Interact with Object near NPC", "Interact with Object near NPC Macro" },
+		} },
+		{ name = "Purchase Item", options = {
+			{ "Merchant", "Merchant Buy Macro" },
+			{ "Merchant with Gossip", "Merchant Buy with Gossip Macro" },
+			{ "Auction House", "Auction House Purchase Macro" },
+		} },
+		{ name = "Use Item", itemTooltip = true, options = {
+			{ "Simple Use", "Simple Use Macro" },
+			{ "Use on Target", "Use on Target Macro" },
+		} },
+	}
+	local hiddenContributionMacroTemplates = {
+		["Target and Speak to Object Macro"] = true,
+		["Turn in Quest Macro w/Multi Window"] = true,
+	}
+
+	-- Omits the Auction House quantity argument when the current quest objective supplies it.
+	local function ContributionPurchaseMacroBody(body, useObjectiveRemaining)
+		if not useObjectiveRemaining then return body end
+		return (body:gsub("(RQE:SearchPreparePurchaseConfirmAH%(%s*ITEMID)%s*,%s*NUMBER%s*%)", "%1)"))
+	end
+
+	-- Groups flyout recipes with matching item tooltips on the active client.
+	local function ContributionMacroChoices(templates)
+		local available, choices = {}, {}
+		for _, template in ipairs(templates) do available[template.name] = template end
+		for _, group in ipairs(contributionMacroGroups) do
+			local modes, tooltipID = {}, nil
+			for _, option in ipairs(group.options) do
+				local template = available[option[2]]
+				if not template then break end
+				local body = template.body
+				if group.itemTooltip then body = body:gsub("^#showtooltip\n", "#showtooltip item:ITEMID\n", 1) end
+				local id = body:match("^#showtooltip item:([^\n]+)")
+				if not id or (tooltipID and id ~= tooltipID) then break end
+				local alias = option.alias and available[option.alias]
+				if option.alias and (not alias or alias.body:match("^#showtooltip item:([^\n]+)") ~= id) then break end
+				tooltipID = id
+				modes[#modes + 1] = { label = option[1], template = template, body = body,
+					secondaryLabel = option.secondaryLabel }
+			end
+			if #modes == #group.options then
+				choices[#choices + 1] = { name = group.name, body = modes[1].body, modes = modes,
+					optionalObjectName = group.optionalObjectName }
+				for _, option in ipairs(group.options) do
+					available[option[2]] = nil
+					if option.alias then available[option.alias] = nil end
+				end
+			end
+		end
+		for _, template in ipairs(templates) do
+			if available[template.name] and not hiddenContributionMacroTemplates[template.name] then
+				choices[#choices + 1] = template
+			end
+		end
+		return choices
+	end
+
+	-- Finds the authored count slot, including legacy fixed quantities and placeholders.
+	local function DescriptionCountSlot(text)
+		return text:match("|cFFffcc33{objectiveRemaining}|r") or text:match("|cFFffcc33##|r")
+			or text:match("|cFFffcc33%d+|r") or text:match("##")
+	end
 
 	-- Finds the nearby object's slot in a description template or its menu example.
 	local function NearbyObjectPlaceholder(text)
@@ -989,16 +1088,48 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 			or text:match('"OBJECT"') or "OBJECT"
 	end
 
+	-- Removes the leading authoring marker from text shown by the Contribution dropdown.
+	local function StripContributionDescriptionMarker(text)
+		return (text:gsub("^![ \t]+", "", 1))
+	end
+
+	-- Starts speech instructions without a dialogue clause unless the author supplies one.
+	local function RemoveDescriptionDialoguePlaceholder(text)
+		return (text:gsub(' and select, "XX%."$', ".", 1))
+	end
+
+	-- Builds a weaken instruction with an optional count and the chosen action on the same targets.
+	local function WeakenWithFollowUp(target, health, action, reference, omitCount)
+		local threshold = health and (" to %d%% health"):format(health) or ""
+		local countPrefix = omitCount and "" or weakenCountSlot .. " "
+		local followUp = "interact with them"
+		if action == "item" or action == "spell" then
+			local verb = action == "spell" and "cast" or "use"
+			followUp = verb .. " " .. reference .. " on them"
+		end
+		return ("|cFFFF3333WEAKEN|r %s%s%s, then %s at SUBZONE, ZONE."):format(
+			countPrefix, target, threshold, followUp)
+	end
+
 	-- Shows the default target references supplied by the copy tool in its menu preview.
 	local function DescriptionMenuPreview(template)
 		local example = template.tooltip or template.text
+		if type(example) ~= "string" then return end
+		example = StripContributionDescriptionMarker(example)
 		local npcName = descriptionTargetDefaults[template.name]
-		if npcName and example then
+		if npcName then
 			local npc = "{npc:NPCID:" .. npcName .. "}"
 			return (example:gsub("OBJECT/NPC", npc):gsub("{npc:NPCID:[%u_]+}", npc))
-		elseif template.name == "Look/Interact with Object near NPC" and example then
+		elseif template.name == "Look/Interact with Object near NPC" then
 			return (example:gsub(NearbyObjectPlaceholder(example), "{object3d:OBJECTID:OBJECTNAME}", 1)
 				:gsub("{npc:NPCID:NPCTARGET}", "{npc:NPCID:NPCNAME}"))
+		elseif template.name == "Speak with NPC" then
+			return RemoveDescriptionDialoguePlaceholder(example)
+		elseif template.name == "Weaken NPC" then
+			local target = example:match("{npc:NPCID:[%u_]+}") or "{npc:NPCID:NPCTARGET}"
+			return WeakenWithFollowUp(target, nil, defaultWeakenAction)
+		elseif template.name == "Purchase Item from Merchant/Auction House" then
+			return (example:gsub("{objectiveRemaining}", "##", 1))
 		end
 		return example
 	end
@@ -1016,10 +1147,23 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 			{ text = "Descriptions", submenu = "TargetNPCDescriptions", build = function()
 				local templates = RQE_Contribution and RQE_Contribution.GetStepEditorDescriptionTemplates
 					and RQE_Contribution.GetStepEditorDescriptionTemplates() or {}
-				-- Orders templates alphabetically by their case-insensitive display names.
-				table.sort(templates, function(left, right) return left.name:lower() < right.name:lower() end)
-				local rows = {}
+				local choices, loot = {}, {}
 				for _, template in ipairs(templates) do
+					local preset = defeatLootPresets[template.name]
+					if preset then loot[preset] = template
+					else choices[#choices + 1] = template end
+				end
+				local lootPreset = loot.count and "count" or loot.single and "single" or "drop"
+				local firstLoot = loot[lootPreset]
+				if firstLoot then
+					choices[#choices + 1] = {
+						name = "Defeat & Loot", text = firstLoot.text, lootPresets = loot, lootPreset = lootPreset,
+					}
+				end
+				-- Orders templates alphabetically by their case-insensitive display names.
+				table.sort(choices, function(left, right) return left.name:lower() < right.name:lower() end)
+				local rows = {}
+				for _, template in ipairs(choices) do
 					local selectedTemplate = template
 					rows[#rows + 1] = {
 						text = selectedTemplate.name, tooltip = DescriptionMenuPreview(selectedTemplate), previewTooltip = true,
@@ -1035,19 +1179,36 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 					and RQE_Contribution.GetStepEditorMacroTemplates() or {
 						{ name = "Speak with Target Macro", body = "#showtooltip item:5830\n/tar NPCNAME\n/run RQE.SelectMultipleGossipOptions(\"NPCNAME\", 0)\n/tm 0\n/tm ~2", primaryNpcPlaceholder = "NPCNAME" },
 					}
-				templates[#templates + 1] = {
+				local choices = ContributionMacroChoices(templates)
+				choices[#choices + 1] = {
 					name = "Cancel Aura",
 					body = "#showtooltip item:" .. (RQE.IsRetail and "153541" or "54068") .. "\n/cancelaura SPELLNAME",
 				}
+				local descriptions = RQE_Contribution and RQE_Contribution.GetStepEditorDescriptionTemplates
+					and RQE_Contribution.GetStepEditorDescriptionTemplates() or {}
+				for _, description in ipairs(descriptions) do
+					if description.name == "Cast Spell on Object/NPC" then
+						choices[#choices + 1] = {
+							name = description.name, descriptionTemplate = description,
+							tooltip = "Generate a macro for a player spell, action bar button, or the Extra Action Button.",
+						}
+						break
+					end
+				end
 				-- Orders templates alphabetically by their case-insensitive display names.
-				table.sort(templates, function(left, right) return left.name:lower() < right.name:lower() end)
+				table.sort(choices, function(left, right) return left.name:lower() < right.name:lower() end)
 				local rows = {}
-				for _, template in ipairs(templates) do
+				for _, template in ipairs(choices) do
 					local selectedTemplate = template
 					rows[#rows + 1] = {
 						text = selectedTemplate.name, tooltip = selectedTemplate.tooltip or selectedTemplate.body, previewTooltip = true,
-						-- Shows the contribution macro copy.
-						action = function() self:ShowContributionMacroCopy(selectedTemplate) end,
+						-- Opens the matching macro controls directly for spells or the standard macro copy dialog.
+						action = function()
+							if selectedTemplate.descriptionTemplate then
+								return self:ShowContributionDescriptionCopy(selectedTemplate.descriptionTemplate, true)
+							end
+							self:ShowContributionMacroCopy(selectedTemplate)
+						end,
 					}
 				end
 				return rows
@@ -1063,17 +1224,27 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 				}
 			end },
 			{ kind = "separator" },
-			-- Copies a database NPC table, keeping placeholders when target details are unavailable.
-			{ text = "Copy target NPC table", action = function()
+			-- Opens the pickup table editor for an NPC or an object.
+			{ text = "Copy pickup NPC/object table", action = function()
 				self:ShowTargetNPCTableCopy()
 			end },
 			-- Copies the current target's NPC reference.
 			{ text = "Copy target NPC reference", action = function()
 				self:ShowTargetNPCCopy()
 			end },
+			-- Opens the catalog lookup for a standalone picture or model link.
+			{ text = "Object Hyperlink", tooltip = "Enter an object ID to copy its 3D model or 2D picture link.",
+				action = function()
+					self:ShowCopyableReferenceText("Object Hyperlink", "Enter an object ID to look up its catalog name.",
+						"", { objectLink = true })
+				end },
 			-- Opens the standalone object/item hyperlink builder.
 			{ text = "Object+Item Hyperlink", tooltip = "{object3ditem:OBJECTID:ITEMID:OBJECTNAME:ITEMNAME}",
 				action = function() self:ShowContributionObjectItemCopy() end },
+			-- Opens the saved coordinate lookup for an NPC or object by its numeric ID.
+			{ text = "Look up NPC/object coordinates", action = function()
+				self:ShowQuestEntityLocationLookup()
+			end },
 			-- Prints the player's continent coordinates for diagnostics.
 			{ text = "Copy player locations", action = function()
 				RQE.DebugPrintPlayerContinentPosition(nil, "locations")
@@ -1306,6 +1477,24 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 	-- deferred pass runs after the context menu has released keyboard focus.
 	local function SelectReferenceText(frame)
 		if not frame:IsShown() then return end
+		local state = frame.descriptionState
+		if state and state.castSpellMacroOnly then
+			local box = frame.descriptionFlyout.matchingMacroCopy
+			if box:IsShown() then
+				box:SetFocus()
+				box:SetCursorPosition(0)
+				box:HighlightText()
+			elseif state.spellName and state.castSpellSource == "actionBar" then
+				frame.descriptionFlyout.inputs.castSpellActionButton:SetFocus()
+			else
+				frame.macroIDInput:SetFocus()
+			end
+			return
+		end
+		if frame.objectLink and frame.copyValue == "" then
+			frame.objectLinkControls.input:SetFocus()
+			return
+		end
 		if frame.runCommand and frame.copyValue == "" then
 			frame.commandControls.input:SetFocus()
 			return
@@ -1434,6 +1623,7 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 			if type(name) ~= "string" or not name:find("%S") or name:find("[{}\r\n]") then
 				state.itemLookupStatus = itemUnavailable
 				frame.macroStatus:SetText(itemUnavailable)
+				if frame.descriptionState == state and state.showMatchingMacro then refresh() end
 				return
 			end
 			state.itemLookupStatus, state.itemName = nil, name
@@ -1507,19 +1697,33 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 		if RQE.UI then RQE.UI:StyleTextButton(frame.objectItemUpdateButton) end
 	end
 
-	-- Adds the exclusive target choices and editable ID and name used in three description templates.
+	local descriptionTargetChoices = {
+		{ "npc", "NPC" },
+		{ "npcOrAddon", "NPC or RQE addon", true },
+		{ "addon", "RQE addon", true },
+		{ "object", "Object (2D)" },
+		{ "object3d", "Object (3D)" },
+	}
+
+	-- Returns whether the target choice uses the NPC draft and the current in-game target.
+	local function IsDescriptionNPCMode(mode)
+		return mode == "npc" or mode == "npcOrAddon"
+	end
+
+	-- Adds exclusive target choices and the editable ID and name shared by their descriptions.
 	local function CreateDescriptionTargetControls(frame)
 		local row = CreateFrame("Frame", nil, frame.macroControls)
 		row:SetHeight(26)
 		frame.descriptionTargetModeRow, frame.descriptionTargetModes = row, {}
-		for index, choice in ipairs({ { "npc", "NPC" }, { "object", "Object (2D)" }, { "object3d", "Object (3D)" } }) do
+		for _, choice in ipairs(descriptionTargetChoices) do
 			local mode = choice[1]
 			local check = CreateFrame("CheckButton", nil, row, "UICheckButtonTemplate")
 			check:SetSize(24, 24)
-			check:SetPoint("LEFT", row, "LEFT", (index - 1) * 132, 0)
 			local label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 			label:SetPoint("LEFT", check, "RIGHT", 3, 0)
 			label:SetText(choice[2])
+			check.caption = label
+			check.turnInOnly = choice[3]
 			-- Selects one target kind and shows the fields saved for it.
 			check:SetScript("OnClick", function() RQE:SetContributionDescriptionTargetMode(frame, mode) end)
 			frame.descriptionTargetModes[mode] = check
@@ -1538,8 +1742,8 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 			-- Fills object titles and updates the selected target link as the author edits either field.
 			input:SetScript("OnTextChanged", function(_, userInput)
 				local state = frame.descriptionState
-				if not userInput or not state or not state.targetMode then return end
-				if state.targetMode ~= "npc" then
+				if not userInput or not state or not state.targetMode or state.targetMode == "addon" then return end
+				if not IsDescriptionNPCMode(state.targetMode) then
 					UpdateContributionObjectName(state.objectDraft, frame.descriptionTargetIDInput,
 						frame.descriptionTargetNameInput, nil, field == "Name")
 				end
@@ -1564,18 +1768,150 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 		end
 	end
 
-	-- Displays the selected target fields and offers live NPC capture only while NPC is selected.
+	-- Places the target choices and shows the inputs used by the selected choice.
 	local function ShowDescriptionTargetFields(frame)
 		local state = frame.descriptionState
-		local isNPC = state.targetMode == "npc"
+		local isNPC = IsDescriptionNPCMode(state.targetMode)
+		local turnIn = state.descriptionTemplateName == "Turn In Quest"
+		local row = frame.descriptionTargetModeRow
+		local width = math.max(1, frame:GetWidth() - 64)
+		local x, y = 0, 0
+		for _, choice in ipairs(descriptionTargetChoices) do
+			local mode = choice[1]
+			local check = frame.descriptionTargetModes[mode]
+			local visible = turnIn or not check.turnInOnly
+			check:SetShown(visible)
+			check.caption:SetShown(visible)
+			check:SetChecked(mode == state.targetMode)
+			if visible then
+				local choiceWidth = turnIn and (27 + check.caption:GetStringWidth()) or 132
+				if turnIn and x > 0 and x + choiceWidth > width then x, y = 0, y - 28 end
+				check:ClearAllPoints()
+				check:SetPoint("TOPLEFT", row, "TOPLEFT", x, y)
+				x = x + choiceWidth + (turnIn and 14 or 0)
+			end
+		end
+		row:SetHeight(26 - y)
+		local hasTargetFields = state.targetMode ~= "addon"
+		frame.descriptionTargetIDRow:SetShown(hasTargetFields)
+		frame.descriptionTargetNameRow:SetShown(hasTargetFields)
+		frame.macroNPCRow:SetShown(isNPC)
+		frame.macroNPCprimary:SetShown(isNPC)
+		if not hasTargetFields then
+			frame.descriptionTargetIDInput:ClearFocus()
+			frame.descriptionTargetNameInput:ClearFocus()
+			return
+		end
 		local draft = isNPC and state.npcDraft or state.objectDraft
-		for mode, check in pairs(frame.descriptionTargetModes) do check:SetChecked(mode == state.targetMode) end
 		frame.descriptionTargetIDLabel:SetText(isNPC and "NPC ID" or "Object ID")
 		frame.descriptionTargetNameLabel:SetText(isNPC and "NPC name" or "Object name")
 		frame.descriptionTargetIDInput:SetText(draft.id)
 		frame.descriptionTargetNameInput:SetText(draft.name)
-		frame.macroNPCRow:SetShown(isNPC)
-		frame.macroNPCprimary:SetShown(isNPC)
+	end
+
+	-- Accepts positive decimal object IDs that fit the client's unsigned 32-bit field.
+	local function ReadContributionObjectID(input)
+		local digits = input:match("^%s*(%d+)%s*$")
+		local id = tonumber(digits)
+		if id and id > 0 and id <= 4294967295 then return id end
+	end
+
+	-- Builds a standalone quest tag using the catalog name for the current game edition.
+	local function BuildContributionObjectLink(id, viewer)
+		local name = RQE.API.GetDefaultObjectTitle(nil, id, true)
+		if name == "" or name:find("[|%c]") then return end
+		local tag = viewer == "Object3D" and "object3d" or "object"
+		return "{" .. tag .. ":" .. id .. ":" .. name .. "}"
+	end
+
+	-- Adds the exclusive 3D model and 2D picture choices used by the object copy tools.
+	local function CreateObjectViewerChoices(controls, onSelect)
+		local choices = {}
+		for index, choice in ipairs({ { "Object3D", "3D model" }, { "Object", "2D picture" } }) do
+			local viewer = choice[1]
+			local check = CreateFrame("CheckButton", nil, controls, "UICheckButtonTemplate")
+			check:SetPoint("TOPLEFT", (index - 1) * 125, -32)
+			check:SetSize(24, 24)
+			local caption = controls:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+			caption:SetPoint("LEFT", check, "RIGHT", 3, 0)
+			caption:SetText(choice[2])
+			choices[viewer] = check
+			-- Applies the chosen viewer and selects the updated copy text.
+			check:SetScript("OnClick", function() onSelect(viewer) end)
+		end
+		return choices
+	end
+
+	-- Creates the standalone object ID input, viewer choices, and lookup feedback.
+	local function CreateObjectLinkControls(frame)
+		local controls = CreateFrame("Frame", nil, frame)
+		controls:SetPoint("TOPLEFT", frame.editBox, "BOTTOMLEFT", 0, -10)
+		controls:SetPoint("TOPRIGHT", frame.editBox, "BOTTOMRIGHT", 0, -10)
+		controls:SetHeight(82)
+		local label = controls:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		label:SetPoint("TOPLEFT", 0, -5)
+		label:SetText("Object ID")
+		local input = CreateFrame("EditBox", nil, controls, "InputBoxTemplate")
+		input:SetPoint("TOPLEFT", 76, 0)
+		input:SetSize(120, 24)
+		input:SetAutoFocus(false)
+		controls.input = input
+		local button = CreateFrame("Button", nil, controls, "UIPanelButtonTemplate")
+		button:SetPoint("LEFT", input, "RIGHT", 14, 0)
+		button:SetSize(96, 24)
+		button.label = button:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+		button.label:SetPoint("CENTER")
+		button.label:SetText("Update")
+		local status = controls:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+		status:SetPoint("TOPLEFT", 0, -62)
+		status:SetPoint("TOPRIGHT", 0, -62)
+		status:SetJustifyH("LEFT")
+		if RQE.UI then
+			RQE.UI:StyleSearchBox(input)
+			RQE.UI:StyleTextButton(button)
+		end
+		input:SetTextInsets(12, 10, 0, 0)
+
+		-- Refreshes the tag for the draft ID and only moves keyboard focus on submission.
+		local function updateLink(selectResult)
+			local draft = input:GetText()
+			local id = ReadContributionObjectID(draft)
+			local value = id and BuildContributionObjectLink(id, controls.viewer)
+			SetReferenceCopyValue(frame, value or "")
+			local message = ""
+			if id and not value then
+				message = "No usable catalog name was found for this object ID."
+			elseif not id and draft:find("%S") then
+				message = "Enter a positive whole-number object ID."
+			end
+			status:SetText(message)
+			if selectResult then SelectReferenceText(frame) end
+		end
+
+		-- Checks only the selected viewer and updates the currently entered object's link.
+		local function selectFormat(viewer, selectResult)
+			controls.viewer = viewer
+			for key, check in pairs(controls.choices) do check:SetChecked(key == viewer) end
+			updateLink(selectResult)
+		end
+		-- Selects the new link for copying when the preview choice changes.
+		controls.choices = CreateObjectViewerChoices(controls, function(viewer) selectFormat(viewer, true) end)
+		-- Looks up the draft ID as the player types without interrupting their input.
+		input:SetScript("OnTextChanged", function(_, userInput)
+			if userInput then updateLink(false) end
+		end)
+		-- Highlights the generated tag after the player submits the object ID.
+		input:SetScript("OnEnterPressed", function() updateLink(true) end)
+		-- Highlights the generated tag after the player clicks Update.
+		button:SetScript("OnClick", function() updateLink(true) end)
+		-- Closes the dialog while the object ID field has focus.
+		input:SetScript("OnEscapePressed", function() frame:Hide() end)
+		-- Starts each new object link with a blank ID and the 3D model selected.
+		function controls:Reset()
+			input:SetText("")
+			selectFormat("Object3D", false)
+		end
+		return controls
 	end
 
 	-- Creates the viewer, interaction reader, and copyable object reference in a single command panel.
@@ -1635,26 +1971,13 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 		setField(controls.dumpCommand, '/dump UnitGUID("npc")')
 		controls.readButton = createButton("Read GUID", -96)
 		controls.guidResult = createField("Full GUID", -128, 0, true)
-		controls.choices = {}
-
-		-- Accepts positive decimal object entry IDs that fit the client's unsigned 32-bit field.
-		local function readObjectID(text)
-			local id = tonumber(text:match("^%s*(%d+)%s*$") or "")
-			if id and id > 0 and id <= 4294967295 then return id end
-		end
 
 		-- Updates the viewer command and the quest reference whenever the ID or preview format changes.
 		local function updateObjectCommand()
-			local id = readObjectID(controls.input:GetText())
+			local id = ReadContributionObjectID(controls.input:GetText())
 			controls.viewButton:SetEnabled(id ~= nil)
 			SetReferenceCopyValue(frame, id and ("/run RQE." .. controls.viewer .. "(" .. id .. ")") or "")
-			local reference = id and tostring(id) or ""
-			local name = id and RQE.API.GetDefaultObjectTitle(nil, id, true)
-			if name and name ~= "" and not name:find("[|%c]") then
-				local tag = controls.viewer == "Object3D" and "object3d" or "object"
-				reference = "{" .. tag .. ":" .. id .. ":" .. name .. "}"
-			end
-			setField(controls.reference, reference)
+			setField(controls.reference, id and (BuildContributionObjectLink(id, controls.viewer) or tostring(id)) or "")
 		end
 
 		-- Checks the selected format and rebuilds the command and reference for that viewer.
@@ -1663,18 +1986,11 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 			for key, check in pairs(controls.choices) do check:SetChecked(key == viewer) end
 			updateObjectCommand()
 		end
-		for index, choice in ipairs({ { "Object3D", "3D model" }, { "Object", "2D picture" } }) do
-			local viewer = choice[1]
-			local check = CreateFrame("CheckButton", nil, controls, "UICheckButtonTemplate")
-			check:SetPoint("TOPLEFT", (index - 1) * 125, -32)
-			check:SetSize(24, 24)
-			local caption = controls:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-			caption:SetPoint("LEFT", check, "RIGHT", 3, 0)
-			caption:SetText(choice[2])
-			controls.choices[viewer] = check
-			-- Changes the preview format and selects the updated command for copying.
-			check:SetScript("OnClick", function() selectFormat(viewer); SelectReferenceText(frame) end)
-		end
+		-- Changes the preview format and selects the updated command for copying.
+		controls.choices = CreateObjectViewerChoices(controls, function(viewer)
+			selectFormat(viewer)
+			SelectReferenceText(frame)
+		end)
 		-- Retains manually typed IDs as the fallback when a later interaction has no readable object.
 		controls.input:SetScript("OnTextChanged", function(box, userInput)
 			if userInput then controls.manualID = box:GetText(); updateObjectCommand() end
@@ -1683,7 +1999,7 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 		controls.input:SetScript("OnEnterPressed", function() SelectReferenceText(frame) end)
 		-- Calls the chosen viewer directly without requiring an active quest.
 		controls.viewButton:SetScript("OnClick", function()
-			local id = readObjectID(controls.input:GetText())
+			local id = ReadContributionObjectID(controls.input:GetText())
 			if id then RQE[controls.viewer](id) end
 		end)
 		-- Reads the open interaction and uses field six of a GameObject GUID as its object entry ID.
@@ -1695,7 +2011,7 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 			elseif type(guid) == "string" then
 				result = guid
 				local entry = guid:match("^GameObject%-%d+%-%d+%-%d+%-%d+%-(%d+)%-%x+$")
-				if entry then id = readObjectID(entry) end
+				if entry then id = ReadContributionObjectID(entry) end
 			else
 				result = "nil"
 			end
@@ -1716,14 +2032,568 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 		return controls
 	end
 
+	-- Updates the wrapped preview with the readable names and authored colors from the description.
+	local function SetDescriptionFlyoutPreview(frame, body)
+		local ui = frame.descriptionFlyout
+		local state = frame.descriptionState
+		if not ui or not state or not state.flyout or state.castSpellMacroOnly then return end
+		local text = body or "Finish the fields to preview the description."
+		text = text:gsub("{coords:([^;}]+)[^}]*}", "[%1]")
+			:gsub("{object3?d?item:[^:}]+:[^:}]+:[^:}]+:([^}]+)}", "[%1]")
+			:gsub("{npc:[^:}]+:([^}]+)}", "[%1]")
+			:gsub("{item:[^:}]+:([^}]+)}", "[%1]")
+			:gsub("{spell:[^:}]+:([^}]+)}", "[%1]")
+			:gsub("{object3?d?:[^:}]+:([^}]+)}", "[%1]")
+			:gsub("{objectiveRemaining}", "[objective remaining]")
+		ui.previewContent:SetWidth(math.max(1, frame:GetWidth() - 64))
+		if ui.previewText:GetText() ~= text then
+			ui.previewText:SetText(text)
+			ui.preview:SetVerticalScroll(0)
+		end
+		ui.previewContent:SetHeight(math.max(ui.preview:GetHeight(), ui.previewText:GetStringHeight() + 8))
+	end
+
+	-- Fits a label inside the visible part of the wide button artwork, including side padding.
+	local function FitDescriptionButtonWidth(button, defaultWidth, fitLabel)
+		local width = defaultWidth
+		if fitLabel then
+			-- Allow for the transparent margins and beveled corners in the built-in artwork.
+			width = math.max(width, math.ceil((button.label:GetStringWidth() + 16) / 0.60))
+		end
+		button:SetWidth(width)
+	end
+
+	-- Creates a wrapped, scrollable preview above the copy field.
+	local function CreateReferencePreview(frame, height, parent)
+		local preview = CreateFrame("ScrollFrame", nil, parent or frame)
+		preview:SetPoint("TOPLEFT", frame.questTitle, "BOTTOMLEFT", 3, -10)
+		preview:SetPoint("TOPRIGHT", frame.questTitle, "BOTTOMRIGHT", 0, -10)
+		preview:SetHeight(height)
+		preview:EnableMouseWheel(true)
+		local content = CreateFrame("Frame", nil, preview)
+		preview:SetScrollChild(content)
+		local text = content:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+		text:SetPoint("TOPLEFT", 4, -3)
+		text:SetPoint("TOPRIGHT", -4, -3)
+		text:SetJustifyH("LEFT")
+		text:SetWordWrap(true)
+		-- Scrolls content that exceeds the visible preview.
+		preview:SetScript("OnMouseWheel", function(scroll, delta)
+			local range = math.max(0, content:GetHeight() - scroll:GetHeight())
+			scroll:SetVerticalScroll(math.max(0, math.min(range, scroll:GetVerticalScroll() - delta * 24)))
+		end)
+		return preview, content, text
+	end
+
+	-- Matches the themed tracker button at 175% of its size.
+	local macroPreviewToggleSize = 25 * 1.75
+	local macroPreviewLeftInset = macroPreviewToggleSize + 10
+
+	-- Switches between plain commands and the bordered copy field.
+	local function SetMacroPreviewCopyEnabled(preview, enabled)
+		local box = preview.copyBox
+		preview.copyEnabled = enabled == true and (box.copyDisplayValue or "") ~= ""
+		preview.commandMeasure:SetShown(not preview.copyEnabled)
+		preview.copyBorder:SetShown(preview.copyEnabled)
+		box:SetShown(preview.copyEnabled)
+		preview.copyToggle.icon:SetAlpha(preview.copyEnabled and 1 or 0.8)
+		if not preview.copyEnabled then box:ClearFocus() end
+	end
+
+	-- Builds a scrollable command preview with a separate toggle and copy field.
+	local function CreateMacroCommandPreview(frame, parent)
+		local preview = CreateFrame("Frame", nil, parent or frame)
+		preview:SetPoint("TOPLEFT", frame.questTitle, "BOTTOMLEFT", 3, -10)
+		preview:SetPoint("TOPRIGHT", frame.questTitle, "BOTTOMRIGHT", 0, -10)
+		local scroll, content, measure = CreateReferencePreview(frame, 24, preview)
+		scroll:ClearAllPoints()
+		scroll:SetPoint("TOPLEFT", preview, "TOPLEFT", macroPreviewLeftInset, 0)
+		preview.scrollFrame = scroll
+		measure:ClearAllPoints()
+		measure:SetPoint("TOPLEFT", content, "TOPLEFT", 8, -6)
+		preview.commandMeasure = measure
+		local border = CreateFrame("Frame", nil, preview, "BackdropTemplate")
+		border:SetAllPoints(scroll)
+		border:SetFrameLevel(preview:GetFrameLevel())
+		if RQE.UI and RQE.UI.StyleMacroPreviewCopyFrame then RQE.UI:StyleMacroPreviewCopyFrame(border) end
+		preview.copyBorder = border
+		local box = CreateFrame("EditBox", nil, content)
+		box:SetPoint("TOPLEFT", content, "TOPLEFT", 8, -6)
+		box:SetFontObject("GameFontHighlight")
+		box:SetMultiLine(true)
+		box:SetAutoFocus(false)
+		box:SetMaxLetters(0)
+		box:SetHyperlinksEnabled(false)
+		box:EnableMouse(true)
+		preview.copyBox = box
+		-- Selects the complete command body when the preview receives keyboard focus.
+		box:SetScript("OnEditFocusGained", function(edit)
+			if preview.copyEnabled then edit:HighlightText() else edit:ClearFocus() end
+		end)
+		-- Keeps a mouse click ready to copy the complete command body.
+		box:SetScript("OnMouseUp", function(edit)
+			if not preview.copyEnabled then return end
+			if not edit:HasFocus() then edit:SetFocus() end
+			edit:HighlightText()
+		end)
+		-- Restores the generated commands when someone tries to edit the preview.
+		box:SetScript("OnTextChanged", function(edit, userInput)
+			if userInput and edit:GetText() ~= edit.copyDisplayValue then
+				edit:SetText(edit.copyDisplayValue or "")
+				edit:HighlightText()
+			end
+		end)
+		-- Closes the contribution dialog from the command preview.
+		box:SetScript("OnEscapePressed", function() frame:Hide() end)
+		local toggle = CreateFrame("Button", nil, preview)
+		toggle:SetSize(macroPreviewToggleSize, macroPreviewToggleSize)
+		toggle:SetPoint("TOPLEFT", preview, "TOPLEFT", 3, 0)
+		toggle.icon = toggle:CreateTexture(nil, "ARTWORK")
+		toggle.icon:SetPoint("CENTER")
+		toggle.icon:SetSize(21 * 1.75, 21 * 1.75)
+		toggle.icon:SetTexture("Interface\\AddOns\\RQE\\Media\\UI\\Icons\\AzureGold_CopyPreview.tga")
+		preview.copyToggle = toggle
+		-- Enables copying and selects the current commands on the same click.
+		toggle:SetScript("OnClick", function()
+			SetMacroPreviewCopyEnabled(preview, not preview.copyEnabled)
+			if preview.copyEnabled then box:SetFocus() end
+		end)
+		-- Explains the action the parchment button will perform.
+		toggle:SetScript("OnEnter", function(button)
+			GameTooltip:SetOwner(button, "ANCHOR_RIGHT")
+			GameTooltip:SetText(preview.copyEnabled and "Disable preview copying" or "Enable preview copying")
+			GameTooltip:Show()
+		end)
+		-- Hides the button tooltip after the pointer leaves.
+		toggle:SetScript("OnLeave", function() GameTooltip:Hide() end)
+		SetMacroPreviewCopyEnabled(preview, false)
+		return preview, content, box
+	end
+
+	-- Shows raw macro commands and returns the change in preview height.
+	local function SetMacroCommandPreview(frame, preview, content, box, body)
+		local previousHeight = preview:GetHeight()
+		local oldWidth = math.max(1, frame:GetWidth() - 64)
+		local width = math.max(1, oldWidth * 0.835 - macroPreviewLeftInset)
+		local textWidth = math.max(1, width - 16)
+		local measure = preview.commandMeasure
+		local scroll = preview.scrollFrame
+		scroll:SetWidth(width)
+		content:SetWidth(width)
+		box:SetWidth(textWidth)
+		measure:SetWidth(textWidth)
+		local commands = body and body:gsub("|", "||") or ""
+		if box.copyDisplayValue ~= commands then
+			box.copyDisplayValue = commands
+			box:SetText(commands)
+			measure:SetText(commands)
+			scroll:SetVerticalScroll(0)
+			if box:HasFocus() then box:HighlightText() end
+		end
+		preview.copyToggle:SetShown(commands ~= "")
+		if commands == "" then SetMacroPreviewCopyEnabled(preview, false) end
+		local height = math.max(24, measure:GetStringHeight() + 12)
+		local visibleHeight = math.min(height, 144)
+		scroll:SetHeight(visibleHeight)
+		preview:SetHeight(commands ~= "" and math.max(macroPreviewToggleSize, visibleHeight) or visibleHeight)
+		content:SetHeight(height)
+		box:SetHeight(height - 12)
+		return preview:GetHeight() - previousHeight
+	end
+
+	-- Fits a database copy field to its explicit and wrapped lines while preserving its original text.
+	local function ResizeMacroDatabaseCopy(frame, box, minimumHeight)
+		if not box.macroCopyMeasure then
+			box.macroCopyMeasure = box:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+			box.macroCopyMeasure:SetWordWrap(true)
+			if box.macroCopyMeasure.SetNonSpaceWrap then box.macroCopyMeasure:SetNonSpaceWrap(true) end
+			box.macroCopyMeasure:Hide()
+		end
+		local measure = box.macroCopyMeasure
+		local font, size, flags = box:GetFont()
+		if font and size then measure:SetFont(font, size, flags) end
+		local width = box:GetWidth()
+		measure:SetWidth(math.max(1, (width > 0 and width or frame:GetWidth() - 60) - 22))
+		local text = box:GetText() or ""
+		local textHeight = 0
+		for line in (text .. "\n"):gmatch("(.-)\n") do
+			measure:SetText(line == "" and " " or line:gsub("\t", "    "))
+			textHeight = textHeight + measure:GetStringHeight()
+		end
+		local height = math.max(24, math.ceil(textHeight + 8))
+		box:SetMultiLine(minimumHeight ~= nil or height > 24 or text:find("\n", 1, true) ~= nil)
+		box:SetTextInsets(12, 10, 4, 4)
+		box:SetHeight(math.max(height, minimumHeight or 0))
+	end
+
+	-- Builds the preview and editing rows used exclusively by the Descriptions flyout.
+	local function CreateDescriptionFlyoutControls(frame)
+		local ui = { rows = {}, choices = {}, inputs = {} }
+		ui.container = CreateFrame("Frame", nil, frame.macroControls)
+		ui.container:SetAllPoints()
+		ui.preview, ui.previewContent, ui.previewText = CreateReferencePreview(frame, 76)
+
+		-- Registers a row that can be placed or hidden when the active choices change.
+		local function row(key)
+			local control = CreateFrame("Frame", nil, ui.container)
+			control:SetHeight(26)
+			ui.rows[key] = control
+			return control
+		end
+
+		-- Adds a labeled choice group with one selected value.
+		local function choices(key, labelText, options)
+			local control = row(key)
+			local heading = control:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+			heading:SetPoint("LEFT", 0, 0)
+			heading:SetText(labelText)
+			ui.choices[key] = {}
+			local previous = heading
+			for _, option in ipairs(options) do
+				local value, label = option[1], option[2]
+				local check = CreateFrame("CheckButton", nil, control, "UICheckButtonTemplate")
+				check:SetSize(24, 24)
+				check:SetPoint("LEFT", previous, "RIGHT", 8, 0)
+				local caption = control:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+				caption:SetPoint("LEFT", check, "RIGHT", 2, 0)
+				caption:SetText(label)
+				check.caption = caption
+				ui.choices[key][value], previous = check, caption
+				-- Applies the clicked choice and updates the output.
+				check:SetScript("OnClick", function() RQE:ChooseContributionDescriptionOption(frame, key, value) end)
+			end
+			return heading
+		end
+
+		-- Adds an optional text field and updates its contribution as the author types.
+		local function input(key, labelText, maxLetters, rightInset)
+			local control = row(key)
+			local label = control:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+			label:SetPoint("LEFT", 0, 0)
+			label:SetText(labelText)
+			local box = CreateFrame("EditBox", nil, control, "InputBoxTemplate")
+			box:SetPoint("LEFT", control, "LEFT", 96, 0)
+			if rightInset then box:SetPoint("RIGHT", control, "RIGHT", -rightInset, 0) end
+			box:SetHeight(22)
+			box:SetAutoFocus(false)
+			box:SetMaxLetters(maxLetters)
+			if RQE.UI then RQE.UI:StyleSearchBox(box) end
+			box:SetTextInsets(12, 8, 0, 0)
+			-- Applies the current input while leaving focus in the field.
+			box:SetScript("OnTextChanged", function(edit, userInput)
+				if userInput then RQE:UpdateContributionDescriptionDetail(frame, key, edit:GetText()) end
+			end)
+			-- Selects the copyable description after the author confirms the field.
+			box:SetScript("OnEnterPressed", function() SelectReferenceText(frame) end)
+			-- Closes the active description dialog from the focused field.
+			box:SetScript("OnEscapePressed", function() frame:Hide() end)
+			ui.inputs[key] = box
+			return control
+		end
+
+		choices("loot", "Loot", { { "single", "Loot one" }, { "count", "Collect a quantity" }, { "drop", "Until it drops" } })
+		ui.countHeading = choices("count", "Count", { { "remaining", "Objective remaining" }, { "fixed", "Fixed count" } })
+		choices("ground", "Preview", { { "item", "Item only" }, { "object", "2D picture" }, { "object3d", "3D model" } })
+		choices("purchase", "Buy from", { { "merchant", "Merchant" }, { "auction", "Auction House" } })
+		choices("weaken", "Then", { { "interact", "Interact" }, { "item", "Use Item" }, { "spell", "Cast Spell" } })
+		choices("castSpellSource", "Ability", {
+			{ "player", "Player Spell/Ability" }, { "actionBar", "Action Bar Ability" }, { "extra", "Extra Action Button" },
+		})
+		choices("castSpellVerb", "Command", { { "cast", "Cast" }, { "use", "Use" } })
+		input("castSpellActionButton", "Button number", 8, 290)
+		input("dialogue", "Dialogue choice", 255, 0)
+		input("health", "Target health %", 3, 290)
+		local weakenShiftRow = row("weakenShift")
+		ui.weakenShift = CreateFrame("CheckButton", nil, weakenShiftRow, "UICheckButtonTemplate")
+		ui.weakenShift:SetSize(24, 24)
+		ui.weakenShift:SetPoint("LEFT")
+		local weakenShiftLabel = weakenShiftRow:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		weakenShiftLabel:SetPoint("LEFT", ui.weakenShift, "RIGHT", 4, 0)
+		weakenShiftLabel:SetText("Require Shift for follow-up")
+		-- Updates both the description and macro when the author requires Shift for the follow-up.
+		ui.weakenShift:SetScript("OnClick", function(check)
+			RQE:ChooseContributionDescriptionOption(frame, "weakenShift", check:GetChecked() == true)
+		end)
+		input("followUp", "Follow-up item ID", 255, 0)
+		input("note", "Notes / warning", 500, 0)
+		local waypointRow = input("waypointTitle", "Waypoint title", 100)
+		local clear = CreateFrame("Button", nil, waypointRow, "UIPanelButtonTemplate")
+		clear:SetPoint("RIGHT")
+		clear:SetSize(60, 24)
+		clear.label = clear:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+		clear.label:SetPoint("CENTER")
+		clear.label:SetText("Clear")
+		-- Removes the captured waypoint and keeps its title available for reuse.
+		clear:SetScript("OnClick", function() RQE:SetContributionDescriptionWaypoint(frame, false) end)
+		local capture = CreateFrame("Button", nil, waypointRow, "UIPanelButtonTemplate")
+		capture:SetPoint("RIGHT", clear, "LEFT", -8, 0)
+		capture:SetSize(142, 24)
+		capture.label = capture:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+		capture.label:SetPoint("CENTER")
+		capture.label:SetText("Use current position")
+		-- Captures a waypoint at the player's current position.
+		capture:SetScript("OnClick", function() RQE:SetContributionDescriptionWaypoint(frame, true) end)
+
+		local extras = CreateFrame("CheckButton", nil, row("extras"), "UICheckButtonTemplate")
+		extras:SetSize(24, 24)
+		extras:SetPoint("LEFT")
+		local extrasLabel = ui.rows.extras:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		extrasLabel:SetPoint("LEFT", extras, "RIGHT", 4, 0)
+		extrasLabel:SetText("Edit waypoint and notes")
+		-- Expands the optional waypoint and note controls.
+		extras:SetScript("OnClick", function(check)
+			RQE:ChooseContributionDescriptionOption(frame, "extras", check:GetChecked() == true)
+		end)
+		ui.extras, ui.extrasLabel = extras, extrasLabel
+
+		local matchingToggleRow = row("matchingMacro")
+		ui.matchingMacro = CreateFrame("CheckButton", nil, matchingToggleRow, "UICheckButtonTemplate")
+		ui.matchingMacro:SetSize(24, 24)
+		ui.matchingMacro:SetPoint("LEFT")
+		local matchingLabel = matchingToggleRow:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		matchingLabel:SetPoint("LEFT", ui.matchingMacro, "RIGHT", 4, 0)
+		matchingLabel:SetText("Show matching macro")
+		-- Expands the copyable macro without changing the description.
+		ui.matchingMacro:SetScript("OnClick", function(check)
+			RQE:ChooseContributionDescriptionOption(frame, "matchingMacro", check:GetChecked() == true)
+		end)
+		input("matchingGossip", "Gossip options", 80, 0)
+		ui.matchingMacroPreview, ui.matchingMacroPreviewContent, ui.matchingMacroPreviewText =
+			CreateMacroCommandPreview(frame, ui.container)
+		local matchingOutput = row("matchingMacroOutput")
+		local macroCopy = CreateFrame("EditBox", nil, matchingOutput, "InputBoxTemplate")
+		macroCopy:SetPoint("LEFT", matchingOutput, "LEFT", 4, 0)
+		macroCopy:SetPoint("RIGHT", matchingOutput, "RIGHT", 0, 0)
+		macroCopy:SetHeight(24)
+		macroCopy:SetAutoFocus(false)
+		macroCopy:SetMaxLetters(0)
+		-- Selects the generated Lua line when the author focuses the copy field.
+		macroCopy:SetScript("OnEditFocusGained", function(box) box:HighlightText() end)
+		-- Reselects the generated line after the author clicks anywhere in it.
+		macroCopy:SetScript("OnMouseUp", function(box) box:HighlightText() end)
+		-- Keeps the generated macro read-only while allowing its text to be selected and copied.
+		macroCopy:SetScript("OnTextChanged", function(box, userInput)
+			if userInput and box:GetText() ~= box.copyDisplayValue then
+				box:SetText(box.copyDisplayValue or "")
+				box:HighlightText()
+			end
+		end)
+		-- Closes the reference dialog from the matching macro's copy field.
+		macroCopy:SetScript("OnEscapePressed", function() frame:Hide() end)
+		local matchingStatus = matchingOutput:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+		matchingStatus:SetPoint("LEFT", 4, 0)
+		ui.matchingMacroCopy, ui.matchingMacroStatus = macroCopy, matchingStatus
+		local matchingHint = row("matchingMacroHint"):CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+		matchingHint:SetPoint("LEFT", 4, 0)
+		ui.matchingMacroHint = matchingHint
+		-- Selects the generated macro when the author confirms the gossip options.
+		ui.inputs.matchingGossip:SetScript("OnEnterPressed", function()
+			if macroCopy:IsShown() then macroCopy:SetFocus() end
+		end)
+		if RQE.UI then
+			RQE.UI:StyleTextButton(capture)
+			RQE.UI:StyleTextButton(clear)
+			RQE.UI:StyleSearchBox(macroCopy)
+		end
+		macroCopy:SetTextInsets(12, 10, 0, 0)
+		FitDescriptionButtonWidth(capture, 142, true)
+		FitDescriptionButtonWidth(clear, 60, true)
+		ui.inputs.waypointTitle:SetPoint("RIGHT", capture, "LEFT", -10, 0)
+		return ui
+	end
+
+	-- Fits only the controls used by the active description and preserves all current drafts.
+	local function LayoutDescriptionFlyout(frame)
+		local ui, state = frame.descriptionFlyout, frame.descriptionState
+		local macroOnly = state.castSpellMacroOnly
+		local offset = 0
+		-- Places a visible input row and leaves hidden rows out of the layout.
+		local function place(row, visible, height)
+			row:SetShown(visible == true)
+			if not visible then return end
+			row:ClearAllPoints()
+			row:SetPoint("TOPLEFT", frame.macroControls, "TOPLEFT", 0, -offset)
+			row:SetPoint("TOPRIGHT", frame.macroControls, "TOPRIGHT", 0, -offset)
+			offset = offset + (height or 30)
+		end
+		local hasCount = state.quantityPlaceholder ~= nil
+		local fixedCount = hasCount and not state.useObjectiveRemaining
+		local objectFields = state.hasNearbyObject or state.useObjectItem
+		local targetChoice = state.targetMode ~= nil
+		frame.descriptionQuantityModeRow:Hide()
+		frame.descriptionObjectItemModeRow:Hide()
+		frame.macroQuantityRow:SetAlpha(1)
+		frame.macroQuantityInput:SetEnabled(fixedCount)
+		frame.macroQuantityButton:SetEnabled(fixedCount)
+		frame.descriptionObjectIDInput:SetEnabled(objectFields)
+		frame.descriptionObjectNameInput:SetEnabled(objectFields)
+		frame.descriptionObjectIDRow:SetAlpha(1)
+		frame.descriptionObjectNameRow:SetAlpha(1)
+		frame.macroControls:Show()
+		place(ui.rows.loot, state.lootPresets ~= nil)
+		place(ui.rows.purchase, state.purchaseSource ~= nil)
+		place(ui.rows.weaken, state.canWeaken)
+		place(ui.rows.castSpellSource, state.castSpellSource ~= nil)
+		place(ui.rows.castSpellVerb, state.castSpellSource == "player")
+		place(ui.rows.castSpellActionButton, state.castSpellSource == "actionBar")
+		place(frame.macroIDRow, state.idKind ~= nil)
+		place(ui.rows.count, hasCount and not macroOnly)
+		place(frame.macroQuantityRow, fixedCount and not macroOnly)
+		place(ui.rows.ground, state.hasObjectItemOption)
+		place(frame.objectPreviewFormatRow, state.hasNearbyObject)
+		place(frame.descriptionObjectIDRow, objectFields)
+		place(frame.descriptionObjectNameRow, objectFields)
+		place(frame.macroObjectRow, state.hasObject)
+		place(frame.descriptionTargetModeRow, targetChoice, frame.descriptionTargetModeRow:GetHeight() + 4)
+		place(frame.descriptionTargetIDRow, targetChoice and state.targetMode ~= "addon")
+		place(frame.descriptionTargetNameRow, targetChoice and state.targetMode ~= "addon")
+		if not targetChoice then
+			place(frame.macroNPCRow, state.hasNPCButton and state.purchaseSource ~= "auction")
+		end
+		place(ui.rows.dialogue, state.canSpeak)
+		place(ui.rows.health, state.canWeaken)
+		local hasWeakenFollowUp = state.weakenAction == "item" or state.weakenAction == "spell"
+		place(ui.rows.weakenShift, hasWeakenFollowUp)
+		ui.weakenShift:SetChecked(hasWeakenFollowUp and state.weakenRequireShift == true)
+		place(ui.rows.extras, not macroOnly)
+		place(ui.rows.followUp, state.showExtras and state.lootPresets ~= nil)
+		place(ui.rows.waypointTitle, state.showExtras)
+		place(ui.rows.note, state.showExtras)
+		local canShowMatchingMacro = RQE:CanResolveContributionDescriptionMacro(state)
+		local showMatchingMacro = canShowMatchingMacro and state.showMatchingMacro == true
+		place(ui.rows.matchingMacro, canShowMatchingMacro and not macroOnly)
+		place(ui.rows.matchingGossip, showMatchingMacro and state.canSpeak)
+		local showPreview = showMatchingMacro and state.matchingMacroHasPreview == true
+		place(ui.matchingMacroPreview, showPreview, ui.matchingMacroPreview:GetHeight() + 6)
+		if not showPreview then SetMacroPreviewCopyEnabled(ui.matchingMacroPreview, false) end
+		local outputHeight = ui.matchingMacroCopy:GetHeight() + 2
+		ui.rows.matchingMacroOutput:SetHeight(outputHeight)
+		place(ui.rows.matchingMacroOutput, showMatchingMacro, outputHeight + 4)
+		place(ui.rows.matchingMacroHint, showMatchingMacro and state.matchingMacroHasHint)
+		ui.matchingMacro:SetChecked(showMatchingMacro)
+		if not showMatchingMacro then
+			ui.inputs.matchingGossip:ClearFocus()
+			ui.matchingMacroCopy:ClearFocus()
+			ui.matchingMacroCopy:Hide()
+		end
+		local remaining, fixed = ui.choices.count.remaining, ui.choices.count.fixed
+		local merchant = state.purchaseSource == "merchant"
+		remaining:SetShown(not merchant)
+		remaining.caption:SetShown(not merchant)
+		fixed:ClearAllPoints()
+		fixed:SetPoint("LEFT", merchant and ui.countHeading or remaining.caption, "RIGHT", 8, 0)
+		local selected = { count = state.useObjectiveRemaining and "remaining" or "fixed",
+			ground = state.useObjectItem and (state.use3DObject and "object3d" or "object") or "item",
+			castSpellSource = state.castSpellSource, castSpellVerb = state.castSpellVerb,
+			purchase = state.purchaseSource, loot = state.lootPreset, weaken = state.weakenAction }
+		for key, choices in pairs(ui.choices) do
+			for value, check in pairs(choices) do
+				check:SetChecked(selected[key] == value)
+				if key == "loot" and state.lootPresets then check:SetEnabled(state.lootPresets[value] ~= nil) end
+			end
+		end
+		ui.extras:SetChecked(state.showExtras == true)
+		ui.extrasLabel:SetText(state.lootPresets and "Edit follow-up, waypoint, and notes" or "Edit waypoint and notes")
+		if state.nearBody then frame.macroIDLabel:SetText("Use item ID") end
+		if state.canWeaken and state.idKind then
+			frame.macroIDLabel:SetText(state.idKind == "item" and "Item ID" or "Spell ID")
+			frame.macroIDInput:SetMaxLetters(state.idKind == "item" and 255 or 12)
+		end
+		frame.macroControls:SetHeight(offset + 18)
+		frame.macroStatus:ClearAllPoints()
+		frame.macroStatus:SetPoint("TOPLEFT", frame.macroControls, "TOPLEFT", 0, -offset)
+		frame.hint:ClearAllPoints()
+		frame.hint:SetPoint("TOPRIGHT", frame.macroControls, "BOTTOMRIGHT", 0, -6)
+		local descriptionHeight = macroOnly and 0 or ui.preview:GetHeight() + 24
+		frame:SetHeight(106 + frame.questTitle:GetStringHeight() + descriptionHeight + offset + 18)
+	end
+
+	-- Reuses up to two columns of choices for the active macro group.
+	local function LayoutContributionMacroModes(frame, state)
+		local modes = state and state.modes
+		local row = frame.macroModeRow
+		if not modes then
+			if row then row:Hide() end
+			return 0
+		end
+		if not row then
+			row = CreateFrame("Frame", nil, frame.macroControls)
+			row.choices = {}
+			frame.macroModeRow = row
+		end
+		for index, mode in ipairs(modes) do
+			local check = row.choices[index]
+			if not check then
+				check = CreateFrame("CheckButton", nil, row, "UICheckButtonTemplate")
+				check:SetSize(24, 24)
+				check:SetPoint("TOPLEFT", row, index % 2 == 1 and "TOPLEFT" or "TOP", 0,
+					-26 * math.floor((index - 1) / 2))
+				check.label = check:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+				check.label:SetPoint("LEFT", check, "RIGHT", 2, 0)
+				-- Selects this macro recipe and rebuilds the fields for it.
+				check:SetScript("OnClick", function() RQE:ChooseContributionMacroMode(frame, index) end)
+				row.choices[index] = check
+			end
+			check.label:SetText(mode.label)
+			if check.SetHitRectInsets then check:SetHitRectInsets(0, -check.label:GetStringWidth() - 2, 0, 0) end
+			check:SetChecked(index == state.modeIndex)
+			check:Show()
+		end
+		for index = #modes + 1, #row.choices do row.choices[index]:Hide() end
+		local height = 26 * math.ceil(#modes / 2)
+		row:SetHeight(height)
+		row:Show()
+		return height + 6
+	end
+
+	-- Shows the two count options for an Auction House macro.
+	local function LayoutContributionMacroCount(frame, state)
+		local row = frame.macroCountModeRow
+		local hasCountChoice = state and state.supportsObjectiveRemaining == true
+		if hasCountChoice and not row then
+			row = CreateFrame("Frame", nil, frame.macroControls)
+			row:SetHeight(26)
+			row.choices = {}
+			frame.macroCountModeRow = row
+			for _, option in ipairs({ { "fixed", "Fixed count" }, { "remaining", "Objective remaining" } }) do
+				local isRemaining = option[1] == "remaining"
+				local check = CreateFrame("CheckButton", nil, row, "UICheckButtonTemplate")
+				check:SetSize(24, 24)
+				check:SetPoint("TOPLEFT", row, isRemaining and "TOP" or "TOPLEFT")
+				local label = check:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+				label:SetPoint("LEFT", check, "RIGHT", 2, 0)
+				label:SetText(option[2])
+				if check.SetHitRectInsets then check:SetHitRectInsets(0, -label:GetStringWidth() - 2, 0, 0) end
+				-- Selects a fixed quantity or lets the Auction House use the remaining objective count.
+				check:SetScript("OnClick", function() RQE:UpdateContributionMacroCountMode(frame, isRemaining) end)
+				row.choices[option[1]] = check
+			end
+		end
+		if row then
+			row:SetShown(hasCountChoice == true)
+			if hasCountChoice then
+				row.choices.fixed:SetChecked(not state.auctionObjectiveRemaining)
+				row.choices.remaining:SetChecked(state.auctionObjectiveRemaining == true)
+			end
+		end
+		return hasCountChoice
+	end
+
 	-- Creates or updates the movable copy dialog and selects the supplied text.
 	function RQE:ShowCopyableReferenceText(header, title, value, options)
+		local macroState = options and options.macroState
 		local descriptionState = options and options.descriptionState
+		local macroOnly = descriptionState and descriptionState.castSpellMacroOnly
 		local runCommand = options and options.runCommand
+		local objectLink = options and options.objectLink
 		if type(header) ~= "string" or header == "" or type(value) ~= "string" then return end
-		if value == "" and not (descriptionState and descriptionState.inventoryCount) and not runCommand then return end
+		if value == "" and not macroOnly and not (descriptionState and descriptionState.inventoryCount)
+			and not (macroState and macroState.modes)
+			and not runCommand
+			and not objectLink then return end
 		self:CloseQuestFilterMenus()
 		if self.CombinedContributionCopyFrame then self.CombinedContributionCopyFrame:Hide() end
+		if self.QuestEntityLocationFrame then self.QuestEntityLocationFrame:Hide() end
 		local frame = self.QuestReferenceLinkFrame
 		if not frame then
 			frame = CreateFrame("Frame", "RQEQuestReferenceLinkFrame", UIParent, "BackdropTemplate")
@@ -1772,8 +2642,6 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 			frame.hint:SetPoint("TOPRIGHT", frame.editBox, "BOTTOMRIGHT", 0, -6)
 			frame.hint:SetText("Ctrl+C to copy  |  Esc to close")
 			frame.macroControls = CreateFrame("Frame", nil, frame)
-			frame.macroControls:SetPoint("TOPLEFT", frame.editBox, "BOTTOMLEFT", 0, -10)
-			frame.macroControls:SetPoint("TOPRIGHT", frame.editBox, "BOTTOMRIGHT", 0, -10)
 			CreateDescriptionTargetControls(frame)
 			CreateObjectItemCopyControls(frame)
 			frame.macroIDRow = CreateFrame("Frame", nil, frame.macroControls)
@@ -1813,7 +2681,8 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 			end)
 			-- Closes the inventory tool or returns focus to the current template's copy field.
 			frame.macroIDInput:SetScript("OnEscapePressed", function(box)
-				if frame.descriptionState and frame.descriptionState.inventoryCount then frame:Hide(); return end
+				local state = frame.descriptionState
+				if state and (state.inventoryCount or state.castSpellMacroOnly) then frame:Hide(); return end
 				box:ClearFocus()
 				SelectReferenceText(frame)
 			end)
@@ -1942,6 +2811,31 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 				frame["descriptionObject" .. field .. "Row"] = row
 				frame["descriptionObject" .. field .. "Input"] = input
 			end
+			frame.macroObjectIDRow = CreateFrame("Frame", nil, frame.macroControls)
+			frame.macroObjectIDRow:SetHeight(26)
+			local objectIDLabel = frame.macroObjectIDRow:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+			objectIDLabel:SetSize(90, 22)
+			objectIDLabel:SetPoint("LEFT")
+			objectIDLabel:SetText("Object ID")
+			frame.macroObjectIDInput = CreateFrame("EditBox", nil, frame.macroObjectIDRow, "InputBoxTemplate")
+			frame.macroObjectIDInput:SetSize(120, 22)
+			frame.macroObjectIDInput:SetPoint("LEFT", objectIDLabel, "RIGHT", 8, 0)
+			frame.macroObjectIDInput:SetAutoFocus(false)
+			frame.macroObjectIDInput:SetMaxLetters(12)
+			-- Uses the catalog as the object ID changes without taking focus from the author.
+			frame.macroObjectIDInput:SetScript("OnTextChanged", function(_, userInput)
+				if userInput then RQE:UpdateContributionMacroObjectID(frame) end
+			end)
+			-- Moves to the manual name after a lookup miss, or selects the completed macro.
+			frame.macroObjectIDInput:SetScript("OnEnterPressed", function()
+				if frame.macroState and frame.macroState.needsObjectName then frame.macroObjectInput:SetFocus()
+				else SelectReferenceText(frame) end
+			end)
+			-- Returns focus to the copy field from the object ID.
+			frame.macroObjectIDInput:SetScript("OnEscapePressed", function(box)
+				box:ClearFocus()
+				SelectReferenceText(frame)
+			end)
 			frame.macroObjectRow = CreateFrame("Frame", nil, frame.macroControls)
 			frame.macroObjectRow:SetHeight(26)
 			frame.macroObjectLabel = frame.macroObjectRow:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -2038,15 +2932,25 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 				frame.descriptionTargetNameInput:ClearFocus()
 				frame.descriptionObjectIDInput:ClearFocus()
 				frame.descriptionObjectNameInput:ClearFocus()
+				frame.macroObjectIDInput:ClearFocus()
 				frame.macroObjectInput:ClearFocus()
 				frame.macroGossipInput:ClearFocus()
+				if frame.macroPreview then SetMacroPreviewCopyEnabled(frame.macroPreview, false) end
 				for _, input in pairs(frame.objectItemInputs) do input:ClearFocus() end
+				if frame.descriptionFlyout then
+					for _, input in pairs(frame.descriptionFlyout.inputs) do input:ClearFocus() end
+					SetMacroPreviewCopyEnabled(frame.descriptionFlyout.matchingMacroPreview, false)
+					frame.descriptionFlyout.matchingMacroCopy:ClearFocus()
+				end
 				frame.macroState = nil
 				frame.descriptionState = nil
 				frame.targetNPCMode = nil
+				if frame.pickupControls then frame.pickupControls:ClearInputFocus() end
 				frame.objectItemState = nil
 				if frame.commandControls then frame.commandControls.input:ClearFocus() end
 				frame.runCommand = nil
+				if frame.objectLinkControls then frame.objectLinkControls.input:ClearFocus() end
+				frame.objectLink = nil
 			end)
 			RegisterEscape(frame)
 			self.QuestReferenceLinkFrame = frame
@@ -2057,6 +2961,7 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 				self.UI:StyleSearchBox(frame.macroQuantityInput)
 				self.UI:StyleSearchBox(frame.descriptionObjectIDInput)
 				self.UI:StyleSearchBox(frame.descriptionObjectNameInput)
+				self.UI:StyleSearchBox(frame.macroObjectIDInput)
 				self.UI:StyleSearchBox(frame.macroObjectInput)
 				self.UI:StyleSearchBox(frame.macroGossipInput)
 				self.UI:StyleTextButton(frame.macroIDButton)
@@ -2071,29 +2976,93 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 			-- Keep the caret and selected copy text clear of that artwork.
 			for _, box in ipairs({ frame.editBox, frame.macroIDInput,
 				frame.macroQuantityInput, frame.descriptionObjectIDInput, frame.descriptionObjectNameInput,
-				frame.macroObjectInput, frame.macroGossipInput }) do
+				frame.macroObjectIDInput, frame.macroObjectInput, frame.macroGossipInput }) do
 				box:SetTextInsets(12, 10, 0, 0)
 			end
 		end
 		local multiline = value:find("\n", 1, true) ~= nil
-		frame:SetWidth(math.min(multiline and 960 or 540, UIParent:GetWidth() - 40))
+		local flyout = descriptionState and descriptionState.flyout
+		frame:SetWidth(math.min(multiline and 960 or flyout and 600 or 540, UIParent:GetWidth() - 40))
 		frame.provider:SetText(header)
 		frame.questTitle:SetText(title or "")
 		frame.questTitle:SetHeight(frame.questTitle:GetStringHeight())
 		frame.editBox:SetMultiLine(multiline)
 		frame.editBox:SetHeight(multiline and 170 or 24)
-		local macroState = options and options.macroState
+		frame.editBox:SetTextInsets(12, 10, 0, 0)
+		if macroOnly then frame.editBox:ClearFocus() end
+		frame.editBox:SetShown(not macroOnly)
 		local objectItemState = options and options.objectItemState
+		local pickupTable = options and options.pickupTable
+		local keepMacroPreviewCopy = macroState and frame.macroState == macroState and frame:IsShown()
 		frame.macroState = macroState
 		frame.descriptionState = descriptionState
+		if flyout and not frame.descriptionFlyout then frame.descriptionFlyout = CreateDescriptionFlyoutControls(frame) end
+		frame.editBox:ClearAllPoints()
+		local previewAnchor = frame.questTitle
+		local macroPreviewHeight = 0
+		if macroState and not frame.macroPreview then
+			frame.macroPreview, frame.macroPreviewContent, frame.macroPreviewText = CreateMacroCommandPreview(frame)
+		end
+		if frame.macroPreview then
+			if not keepMacroPreviewCopy then SetMacroPreviewCopyEnabled(frame.macroPreview, false) end
+			frame.macroPreview:SetShown(macroState ~= nil)
+			if macroState then
+				SetMacroCommandPreview(frame, frame.macroPreview, frame.macroPreviewContent,
+					frame.macroPreviewText, options.macroBody)
+				macroPreviewHeight = frame.macroPreview:GetHeight() + 10
+				previewAnchor = frame.macroPreview
+			end
+		end
+		if frame.descriptionFlyout then
+			local ui = frame.descriptionFlyout
+			SetMacroPreviewCopyEnabled(ui.matchingMacroPreview, false)
+			ui.matchingMacroCopy:ClearFocus()
+			for _, input in pairs(ui.inputs) do
+				input:ClearFocus()
+				if flyout then input:SetText("") end
+			end
+			ui.container:SetShown(flyout == true)
+			ui.preview:SetShown(flyout == true and not macroOnly)
+			if flyout then
+				ui.inputs.matchingGossip:SetText(descriptionState.matchingGossipOptions or "")
+				if not macroOnly then
+					previewAnchor = ui.preview
+					ui.preview:SetVerticalScroll(0)
+					SetDescriptionFlyoutPreview(frame, options.descriptionBody)
+				end
+			end
+		end
+		frame.editBox:SetPoint("TOPLEFT", previewAnchor, "BOTTOMLEFT", flyout and 0 or 3, -14)
+		frame.editBox:SetPoint("TOPRIGHT", previewAnchor, "BOTTOMRIGHT", 0, -14)
+		local controlsAnchor = macroOnly and frame.questTitle or frame.editBox
+		frame.macroControls:ClearAllPoints()
+		frame.macroControls:SetPoint("TOPLEFT", controlsAnchor, "BOTTOMLEFT", 0, -10)
+		frame.macroControls:SetPoint("TOPRIGHT", controlsAnchor, "BOTTOMRIGHT", 0, -10)
 		frame.targetNPCMode = options and options.targetNPCMode
 		frame.objectItemState = objectItemState
 		frame.runCommand = runCommand
+		frame.objectLink = objectLink
 		if runCommand and not frame.commandControls then frame.commandControls = CreateRunCommandControls(frame) end
 		if frame.commandControls then
 			frame.commandControls:SetShown(runCommand ~= nil)
 			if runCommand then frame.commandControls:Reset() end
 		end
+		if objectLink and not frame.objectLinkControls then frame.objectLinkControls = CreateObjectLinkControls(frame) end
+		if frame.objectLinkControls then
+			frame.objectLinkControls:SetShown(objectLink ~= nil)
+			if objectLink then frame.objectLinkControls:Reset() end
+		end
+		if pickupTable and not frame.pickupControls then
+			-- Updates the standalone table and keeps a focused result selected for copying.
+			frame.pickupControls = self:CreateContributionPickupControls(frame, true, function(title, text, selectResult)
+				frame.questTitle:SetText(title)
+				frame.questTitle:SetHeight(frame.questTitle:GetStringHeight())
+				SetReferenceCopyValue(frame, text)
+				if selectResult then SelectReferenceText(frame)
+				elseif frame.editBox:HasFocus() then frame.editBox:HighlightText() end
+			end)
+		end
+		if frame.pickupControls then frame.pickupControls:SetShown(pickupTable == true) end
 		for field, input in pairs(frame.objectItemInputs) do
 			input:ClearFocus()
 			input:SetText("")
@@ -2103,6 +3072,7 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 		local hasID = idKind ~= nil
 		local hasQuantity = (macroState and macroState.hasQuantity) or (descriptionState and descriptionState.hasQuantity)
 		local hasObject = (macroState and macroState.hasObject) or (descriptionState and descriptionState.hasObject)
+		local hasMacroObject = macroState and macroState.hasObject == true
 		local hasObjectItemOption = descriptionState and descriptionState.hasObjectItemOption or false
 		local useObjectItem = hasObjectItemOption and descriptionState.useObjectItem == true
 		local hasNearbyObject = descriptionState and descriptionState.hasNearbyObject or false
@@ -2115,10 +3085,14 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 		local hasDualNPC = macroState and macroState.dualNPC == true
 		local hasNPCButton = (macroState and type(macroState.primary) == "string" and macroState.primary ~= "")
 			or (descriptionState and descriptionState.hasNPCButton) or frame.targetNPCMode ~= nil
+		local modeHeight = LayoutContributionMacroModes(frame, macroState)
+		local hasMacroCountChoice = LayoutContributionMacroCount(frame, macroState)
+		local showQuantity = hasQuantity and not (hasMacroCountChoice and macroState.auctionObjectiveRemaining)
+		local hasControls = modeHeight > 0 or hasID or hasQuantity or hasObject or hasObjectFormat or hasGossip or hasNPCButton
 		local controlsHeight = 0
-		frame.macroControls:SetShown(hasID or hasQuantity or hasObject or hasObjectFormat or hasGossip or hasNPCButton)
+		frame.macroControls:SetShown(hasControls)
 		frame.macroIDRow:SetShown(hasID or false)
-		frame.macroQuantityRow:SetShown(hasQuantity or false)
+		frame.macroQuantityRow:SetShown(showQuantity or false)
 		frame.macroQuantityButton:SetShown(not (descriptionState and descriptionState.quantityOnly))
 		frame.descriptionQuantityModeRow:SetShown(descriptionState and hasQuantity or false)
 		local useObjectiveRemaining = descriptionState and hasQuantity and descriptionState.useObjectiveRemaining or false
@@ -2141,6 +3115,7 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 		frame.descriptionObjectNameRow:SetAlpha(enableObjectFields and 1 or 0.5)
 		frame.descriptionObjectIDInput:SetText(showObjectFields and descriptionState.objectID or "")
 		frame.descriptionObjectNameInput:SetText(showObjectFields and descriptionState.objectName or "")
+		frame.macroObjectIDRow:SetShown(hasMacroObject or false)
 		frame.macroObjectRow:SetShown(hasObject or false)
 		frame.macroGossipRow:SetShown(hasGossip or false)
 		frame.macroNPCRow:SetShown(hasNPCButton or false)
@@ -2151,7 +3126,7 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 		frame.descriptionTargetNameRow:SetShown(hasTargetChoice)
 		frame.macroNPCprimary:Show()
 		frame.hint:ClearAllPoints()
-		if hasID or hasQuantity or hasObject or hasObjectFormat or hasGossip or hasNPCButton then
+		if hasControls then
 			local rowTop = 0
 			-- Places a visible flyout row and advances the layout cursor.
 			local function positionRow(row, visible)
@@ -2161,13 +3136,17 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 				row:SetPoint("TOPRIGHT", frame.macroControls, "TOPRIGHT", 0, rowTop)
 				rowTop = rowTop - 32
 			end
+			positionRow(frame.macroModeRow, modeHeight > 0)
+			if modeHeight > 0 then rowTop = -modeHeight end
 			positionRow(frame.macroIDRow, hasID)
+			positionRow(frame.macroCountModeRow, hasMacroCountChoice)
 			positionRow(frame.descriptionQuantityModeRow, descriptionState and hasQuantity)
-			positionRow(frame.macroQuantityRow, hasQuantity)
+			positionRow(frame.macroQuantityRow, showQuantity)
 			positionRow(frame.descriptionObjectItemModeRow, hasObjectItemOption)
 			positionRow(frame.objectPreviewFormatRow, hasObjectFormat)
 			positionRow(frame.descriptionObjectIDRow, showObjectFields)
 			positionRow(frame.descriptionObjectNameRow, showObjectFields)
+			positionRow(frame.macroObjectIDRow, hasMacroObject)
 			positionRow(frame.macroObjectRow, hasObject)
 			positionRow(frame.descriptionTargetModeRow, hasTargetChoice)
 			positionRow(frame.descriptionTargetIDRow, hasTargetChoice)
@@ -2188,31 +3167,46 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 			frame.macroIDLabel:SetText(hasID and (idKind == "item" and "Item ID" or "Spell ID") or "")
 			frame.macroIDInput:SetMaxLetters(idKind == "item" and (descriptionState or macroState.hasItemName) and 255 or 12)
 			frame.macroObjectLabel:SetText(descriptionState and descriptionState.objectPlaceholder == "OBJECT/NPC"
-				and "Object/NPC" or "Object name")
-			frame.macroIDInput:SetText("")
-			frame.macroQuantityInput:SetText("")
-			frame.macroObjectInput:SetText("")
-			frame.macroGossipInput:SetText(macroState and macroState.originalGossipOptions or "")
+				and "Object/NPC" or macroState and macroState.optionalObjectName and "Object (optional)" or "Object name")
+			local draft = macroState and macroState.draft or {}
+			frame.macroIDInput:SetText(hasID and draft.itemID or "")
+			frame.macroQuantityInput:SetText(hasQuantity and draft.quantity or "")
+			frame.macroObjectIDInput:SetText(hasMacroObject and draft.objectID or "")
+			frame.macroObjectInput:SetText(hasObject and draft.objectName or "")
+			frame.macroGossipInput:SetText(hasGossip and (draft.gossipOptions or macroState.originalGossipOptions) or "")
 			frame.macroNPCprimary.label:SetText(descriptionState and descriptionState.npcButtonLabel
 				or hasDualNPC and macroState.primaryLabel or "NPC target")
 			frame.macroNPCsecondary.label:SetText(macroState and macroState.secondaryLabel or "Second NPC")
-			local buttonText = descriptionState and "Update description" or "Update macro"
+			local buttonText = descriptionState and not macroOnly and "Update description" or "Update macro"
 			frame.macroIDButton.label:SetText(descriptionState and descriptionState.inventoryCount and "Update" or buttonText)
 			frame.macroQuantityButton.label:SetText(buttonText)
 			frame.macroObjectButton.label:SetText(buttonText)
 			frame.macroStatus:ClearAllPoints()
 			frame.macroStatus:SetPoint("TOPLEFT", frame.macroControls, "TOPLEFT", 0, -controlsHeight + 18)
-			frame.macroStatus:SetText(hasObjectItemOption and not useObjectItem and itemOnlyStatus or "")
+			frame.macroStatus:SetText(macroState and macroState.itemLookupStatus
+				or hasMacroObject and macroState.objectLookupStatus
+				or hasObjectItemOption and not useObjectItem and itemOnlyStatus or "")
 			frame.hint:SetPoint("TOPRIGHT", frame.macroControls, "BOTTOMRIGHT", 0, -6)
-		elseif runCommand then
-			controlsHeight = frame.commandControls:GetHeight()
-			frame.hint:SetPoint("TOPRIGHT", frame.commandControls, "BOTTOMRIGHT", 0, -6)
+		elseif runCommand or objectLink or pickupTable then
+			local controls = pickupTable and frame.pickupControls
+				or runCommand and frame.commandControls or frame.objectLinkControls
+			controlsHeight = controls:GetHeight()
+			frame.hint:SetPoint("TOPRIGHT", controls, "BOTTOMRIGHT", 0, -6)
 		else
 			frame.hint:SetPoint("TOPRIGHT", frame.editBox, "BOTTOMRIGHT", 0, -6)
 		end
-		frame:SetHeight((multiline and 252 or 106) + frame.questTitle:GetStringHeight() + (controlsHeight > 0 and controlsHeight + 10 or 0))
 		SetReferenceCopyValue(frame, value)
+		if macroState then ResizeMacroDatabaseCopy(frame, frame.editBox) end
+		frame:SetHeight(82 + frame.editBox:GetHeight() + frame.questTitle:GetStringHeight() + macroPreviewHeight
+			+ (controlsHeight > 0 and controlsHeight + 10 or 0))
+		for _, button in ipairs({ frame.macroIDButton, frame.macroQuantityButton,
+			frame.macroObjectButton, frame.macroNPCprimary }) do
+			FitDescriptionButtonWidth(button, 150, flyout)
+		end
+		if flyout then LayoutDescriptionFlyout(frame) end
+		if pickupTable then frame.pickupControls:Reset() end
 		frame:Show()
+		if macroOnly then self:RefreshContributionDescriptionCopy(frame, true) end
 		SelectReferenceText(frame)
 		QueueReferenceSelection(frame)
 		return frame
@@ -2367,26 +3361,174 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 		end
 	end
 
-	-- Escapes both the NPC name and the outer database macro string without losing quotes.
+	-- Escapes text for a double-quoted database field.
 	local function EscapeLuaString(value)
 		local escaped = value:gsub("\\", "\\\\"):gsub('"', '\\"')
 		return (escaped:gsub("\r", "\\r"):gsub("\n", "\\n"))
 	end
 
+	-- Formats one pickup entry and adds a model preview only for an identified 3D object.
+	local function PickupTableValue(field, name, id, show3D)
+		local idText = id and string.format("%.0f", id) or '"x99"'
+		local preview = show3D and id and ", show3D = true" or ""
+		return '\t\t\tnpcs = {\n\t\t\t\t{ ' .. field .. ' = "' .. EscapeLuaString(name or "")
+			.. '", id = ' .. idText .. preview .. ' },\n\t\t\t},'
+	end
+
 	-- Formats the current NPC for reference or table copying, retaining each format's unknown-target defaults.
 	local function TargetNPCCopyValue(mode)
 		local name, npcID = TargetNPC(true)
-		local escapedName = EscapeLuaString(name or "")
 		if mode == "table" then
-			local field = name and "npc" or "object"
-			local id = npcID and string.format("%d", npcID) or '"x99"'
-			local value = '\t\t\tnpcs = {\n\t\t\t\t{ ' .. field .. ' = "' .. escapedName
-				.. '", id = ' .. id .. ' },\n\t\t\t},'
-			return name or "Object template", value
+			return name or "No NPC targeted", PickupTableValue(name and "npc" or "object", name, npcID)
 		end
+		local escapedName = EscapeLuaString(name or "")
 		local value = name and (npcID and string.format("{npc:%d:%s}", npcID, escapedName) or escapedName)
 			or "{npc:NPCID:NPCNAME}"
 		return name or "NPC template", value
+	end
+
+	-- Creates the same pickup editor for the standalone and combined copy panels.
+	function RQE:CreateContributionPickupControls(frame, standalone, writeResult)
+		local controls = CreateFrame("Frame", nil, frame)
+		controls:SetHeight(78)
+		local modes = {}
+		local placeholder = CreateFrame("CheckButton", nil, controls, "UICheckButtonTemplate")
+		placeholder:SetPoint("TOPLEFT", 252, 0)
+		placeholder:SetSize(24, 24)
+		local placeholderLabel = controls:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		placeholderLabel:SetPoint("LEFT", placeholder, "RIGHT", 4, 0)
+		placeholderLabel:SetText("Use x99")
+
+		local fields = CreateFrame("Frame", nil, controls)
+		fields:SetPoint("TOPLEFT", 0, -30)
+		fields:SetPoint("BOTTOMRIGHT")
+
+		-- Adds a themed text field and its label to the object editor.
+		local function createInput(labelText, labelX, inputX)
+			local label = fields:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+			label:SetPoint("TOPLEFT", labelX, -5)
+			label:SetText(labelText)
+			local input = CreateFrame("EditBox", nil, fields, "InputBoxTemplate")
+			input:SetPoint("TOPLEFT", inputX, 0)
+			input:SetHeight(24)
+			input:SetAutoFocus(false)
+			if RQE.UI then RQE.UI:StyleSearchBox(input) end
+			input:SetTextInsets(12, 10, 0, 0)
+			-- Closes the containing copy panel while typing an object field.
+			input:SetScript("OnEscapePressed", function() frame:Hide() end)
+			-- Applies the typed ID or name and selects the resulting table.
+			input:SetScript("OnEnterPressed", function() controls:Refresh(true) end)
+			return input
+		end
+
+		local objectID = createInput("Object ID", 0, 68)
+		objectID:SetWidth(112)
+		local objectName = createInput("Object name", 206, 296)
+		objectName:SetPoint("TOPRIGHT")
+		local namedObjectDraft, placeholderDraft = "", ""
+		local status = fields:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+		status:SetPoint("BOTTOMLEFT", 0, 0)
+		status:SetPoint("BOTTOMRIGHT", 0, 0)
+		status:SetJustifyH("LEFT")
+
+		-- Regenerates the table from the live target or from the current object fields.
+		function controls:Refresh(selectResult)
+			if self.mode == "npc" then
+				local title, value = TargetNPCCopyValue("table")
+				writeResult(title, value, selectResult)
+				return
+			end
+			local draftID = objectID:GetText() or ""
+			local usePlaceholder = placeholder:GetChecked() or not draftID:find("%S")
+			local id = not usePlaceholder and ReadContributionObjectID(draftID)
+			local title = self.mode == "object3d" and "3D object" or "2D object"
+			if not usePlaceholder and not id then
+				status:SetText("Enter a positive whole-number object ID or select Use x99.")
+				writeResult(title, "", false)
+				return
+			end
+			local name = (objectName:GetText() or ""):match("^%s*(.-)%s*$")
+			status:SetText(id and name == "" and "No catalog name found. Enter an object name." or "")
+			writeResult(title, PickupTableValue("object", name, id, self.mode == "object3d"), selectResult)
+		end
+
+		-- Preserves the object draft while switching between NPC, 2D object, and 3D object.
+		local function selectMode(mode)
+			controls.mode = mode
+			for key, check in pairs(modes) do check:SetChecked(key == mode) end
+			fields:SetShown(mode ~= "npc")
+			placeholder:SetShown(mode ~= "npc")
+			placeholderLabel:SetShown(mode ~= "npc")
+			controls:Refresh()
+		end
+
+		for index, choice in ipairs({ { "npc", "NPC" }, { "object", "2D object" }, { "object3d", "3D object" } }) do
+			local mode = choice[1]
+			local check = CreateFrame("CheckButton", nil, controls, "UICheckButtonTemplate")
+			check:SetPoint("TOPLEFT", (index - 1) * 84, 0)
+			check:SetSize(24, 24)
+			local label = controls:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+			label:SetPoint("LEFT", check, "RIGHT", 4, 0)
+			label:SetText(choice[2])
+			modes[mode] = check
+			-- Selects one pickup kind and refreshes its copy text.
+			check:SetScript("OnClick", function() selectMode(mode) end)
+		end
+
+		-- Suggests the new ID's catalog name and updates the copy text while the ID field retains focus.
+		objectID:SetScript("OnTextChanged", function(input, userInput)
+			if not userInput then return end
+			local id = ReadContributionObjectID(input:GetText() or "")
+			objectName:SetText(id and RQE.API.GetDefaultObjectTitle(nil, id, true) or "")
+			controls:Refresh()
+		end)
+		-- Switches to a separate placeholder name without discarding the identified object draft.
+		placeholder:SetScript("OnClick", function(check)
+			local checked = check:GetChecked()
+			if ReadContributionObjectID(objectID:GetText() or "") then
+				if checked then
+					namedObjectDraft = objectName:GetText() or ""
+					objectName:SetText(placeholderDraft)
+				else
+					placeholderDraft = objectName:GetText() or ""
+					objectName:SetText(namedObjectDraft)
+				end
+			end
+			objectID:SetEnabled(not checked)
+			objectID:SetAlpha(checked and 0.5 or 1)
+			controls:Refresh()
+		end)
+
+		if standalone then
+			controls:SetPoint("TOPLEFT", frame.editBox, "BOTTOMLEFT", 0, -10)
+			controls:SetPoint("TOPRIGHT", frame.editBox, "BOTTOMRIGHT", 0, -10)
+			local button = CreateFrame("Button", nil, controls, "UIPanelButtonTemplate")
+			button:SetSize(96, 24)
+			button:SetPoint("TOPRIGHT")
+			button:SetText("Update")
+			-- Applies any edited name and selects the generated table.
+			button:SetScript("OnClick", function() controls:Refresh(true) end)
+			if RQE.UI then RQE.UI:StyleTextButton(button) end
+		end
+
+		-- Releases any focused object input when the copy dialog closes or is reused.
+		function controls:ClearInputFocus()
+			objectID:ClearFocus()
+			objectName:ClearFocus()
+		end
+
+		-- Starts each new pickup copy in NPC mode with an empty object draft.
+		function controls:Reset()
+			self:ClearInputFocus()
+			namedObjectDraft, placeholderDraft = "", ""
+			objectID:SetText("")
+			objectName:SetText("")
+			objectID:SetEnabled(true)
+			objectID:SetAlpha(1)
+			placeholder:SetChecked(false)
+			selectMode("npc")
+		end
+		return controls
 	end
 
 	-- Updates a target reference or table without rebuilding the dialog or interrupting typing during live refreshes.
@@ -2409,11 +3551,11 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 		return self:ShowCopyableReferenceText("Target NPC reference", title, value, { targetNPCMode = "reference" })
 	end
 
-	-- Opens a paste-ready NPC table with an object template or unknown-ID placeholder when needed.
+	-- Opens the pickup table editor in live NPC mode.
 	function RQE:ShowTargetNPCTableCopy()
 		if not ContributionLoaded() then return end
 		local title, value = TargetNPCCopyValue("table")
-		return self:ShowCopyableReferenceText("Target NPC table", title, value, { targetNPCMode = "table" })
+		return self:ShowCopyableReferenceText("Pickup NPC/object table", title, value, { pickupTable = true })
 	end
 
 	-- Ignores icon-only placeholders when deciding whether the macro needs an ID field.
@@ -2430,58 +3572,53 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 			hasItemName, hasSpellName
 	end
 
-	-- Object gossip templates use a literal argument rather than an NPC placeholder.
-	local function MacroHasObjectName(body, primary, secondary)
-		local argument = body:match('RQE%.SelectMultipleGossipOptions%(%s*"(.-)"%s*,')
-		return argument ~= nil and argument ~= primary and argument ~= secondary
-	end
-
 	-- The Step Editor labels distinguish the two priority targets from ordinary Kill/Speak slots.
 	local function MacroNPCButtonLabel(placeholder, editorLabel)
 		local labels = { KILL = "Kill", SPEAK = "Speak", FIRST_KILL = "Kill #1", SECOND_KILL = "Kill #2" }
 		return labels[placeholder] or (editorLabel and (editorLabel:gsub("^Populate%s+", ""))) or placeholder
 	end
 
-	-- Rebuilds from untouched template text, keeping each authoring field independent.
-	local function RenderContributionMacro(state)
-		if state.needsItemName and not state.itemName then return "" end
-		local macro, pending = state.body, {}
-		if state.gossipOptions then
+	-- Builds raw commands from untouched template text, keeping each authoring field independent.
+	local function BuildContributionMacroBody(state)
+		if state.needsItemName and not state.itemName then return end
+		if state.hasObject and state.needsObjectName then return end
+		local macro = ContributionPurchaseMacroBody(state.body,
+			state.supportsObjectiveRemaining and state.auctionObjectiveRemaining)
+		local pending = {}
+		-- Defers literal values so later placeholder substitutions cannot alter them.
+		local function protect(value)
 			local marker = "\001" .. (#pending + 1) .. "\002"
-			local replacements
-			macro, replacements = macro:gsub('(RQE%.SelectMultipleGossipOptions%(%s*".-"%s*,%s*)[^)]-(%))',
-				-- Protects the matched placeholder while preserving its surrounding macro text.
-				function(before, after) return before .. marker .. after end, 1)
-			if replacements > 0 then pending[#pending + 1] = { marker, state.gossipOptions } end
+			pending[#pending + 1] = { marker, value }
+			return marker
+		end
+		local gossip = RQE.FindGossipCall(macro)
+		if gossip then
+			if state.gossipOptions then
+				macro = macro:sub(1, gossip.optionsStart - 1) .. protect(state.gossipOptions)
+					.. macro:sub(gossip.optionsEnd + 1)
+			end
+			local name = state.npcValues[gossip.name] or (state.hasObject and state.objectName)
+			local literal = name and RQE.FormatGossipName(name) or macro:sub(gossip.nameStart, gossip.nameEnd)
+			macro = macro:sub(1, gossip.nameStart - 1) .. protect(literal) .. macro:sub(gossip.nameEnd + 1)
 		end
 		-- Protects matching macro text while template placeholders are substituted.
 		local function mask(pattern, value)
-			local marker = "\001" .. (#pending + 1) .. "\002"
-			macro = macro:gsub(pattern, marker)
-			pending[#pending + 1] = { marker, value }
+			macro = macro:gsub(pattern, protect(value))
 		end
 		local npcSlots = {}
-		if state.primary and state.npcValues.primary then
-			npcSlots[#npcSlots + 1] = { state.primary, state.npcValues.primary }
+		if state.primary and state.npcValues[state.primary] then
+			npcSlots[#npcSlots + 1] = { state.primary, state.npcValues[state.primary] }
 		end
-		if state.secondary and state.npcValues.secondary then
-			npcSlots[#npcSlots + 1] = { state.secondary, state.npcValues.secondary }
+		if state.secondary and state.npcValues[state.secondary] then
+			npcSlots[#npcSlots + 1] = { state.secondary, state.npcValues[state.secondary] }
 		end
 		-- Orders NPC placeholders longest first to avoid partial replacements.
 		table.sort(npcSlots, function(left, right) return #left[1] > #right[1] end)
 		for _, slot in ipairs(npcSlots) do
-			mask('"' .. slot[1] .. '"', '"' .. EscapeLuaString(slot[2]) .. '"')
+			mask('"' .. slot[1] .. '"', RQE.FormatGossipName(slot[2]))
 			mask(slot[1], slot[2])
 		end
 		if state.questID then mask("QUESTID", tostring(state.questID)) end
-		if state.objectName then
-			local marker = "\001" .. (#pending + 1) .. "\002"
-			local replacements
-			macro, replacements = macro:gsub('(RQE%.SelectMultipleGossipOptions%(%s*")(.-)("%s*,)',
-				-- Protects the matched placeholder while preserving both surrounding text parts.
-				function(before, _, after) return before .. marker .. after end, 1)
-			if replacements > 0 then pending[#pending + 1] = { marker, EscapeLuaString(state.objectName) } end
-		end
 		if state.idKind == "item" then
 			if state.itemID then mask("ITEMID", tostring(state.itemID)) end
 			if state.itemName then mask("ITEMNAME", state.itemName) end
@@ -2494,15 +3631,31 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 			-- Returns the literal replacement text without pattern-substitution expansion.
 			macro = macro:gsub(replacement[1], function() return replacement[2] end)
 		end
-		return 'macro = { "' .. EscapeLuaString(macro) .. '" },'
+		return macro
+	end
+
+	-- Returns the standalone macro's database text and readable commands.
+	local function RenderContributionMacro(state)
+		local body = BuildContributionMacroBody(state)
+		if not body then return "" end
+		return RQE.FormatMacroForDatabase(body), body
 	end
 
 	-- Refreshes the macro copy, preserving keyboard focus when the target changes automatically.
 	function RQE:RefreshContributionMacroCopy(frame, keepFocus)
 		local state = frame and frame.macroState
 		if not state or not frame:IsShown() then return end
-		SetReferenceCopyValue(frame, RenderContributionMacro(state))
+		local value, body = RenderContributionMacro(state)
+		local oldCopyHeight = frame.editBox:GetHeight()
+		SetReferenceCopyValue(frame, value)
+		ResizeMacroDatabaseCopy(frame, frame.editBox)
+		if frame.macroPreview then
+			local heightChange = SetMacroCommandPreview(frame, frame.macroPreview, frame.macroPreviewContent,
+				frame.macroPreviewText, body) + frame.editBox:GetHeight() - oldCopyHeight
+			if heightChange ~= 0 then frame:SetHeight(frame:GetHeight() + heightChange) end
+		end
 		if state.itemLookupStatus then frame.macroStatus:SetText(state.itemLookupStatus) end
+		if state.hasObject and state.objectLookupStatus then frame.macroStatus:SetText(state.objectLookupStatus) end
 		if not keepFocus then
 			SelectReferenceText(frame)
 			QueueReferenceSelection(frame)
@@ -2518,7 +3671,7 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 			frame.macroStatus:SetText("Target an NPC, then press its button.")
 			return
 		end
-		state.npcValues[slot] = name
+		state.npcValues[state[slot]] = name
 		if not state.dualNPC then
 			frame.questTitle:SetText(name or "Macro template")
 			frame.questTitle:SetHeight(frame.questTitle:GetStringHeight())
@@ -2556,7 +3709,9 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 	-- Purchase templates share one count field, separate from the item ID.
 	function RQE:UpdateContributionMacroQuantity(frame)
 		local state = frame and frame.macroState
-		if not state or not state.hasQuantity then return end
+		if not state or not state.hasQuantity or (state.supportsObjectiveRemaining and state.auctionObjectiveRemaining) then
+			return
+		end
 		local digits = (frame.macroQuantityInput:GetText() or ""):match("^%s*(%d+)%s*$")
 		local quantity = digits and tonumber(digits)
 		if not quantity or quantity < 1 then
@@ -2568,18 +3723,58 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 		self:RefreshContributionMacroCopy(frame)
 	end
 
-	-- Accepts either a bare object name or one enclosed in quotes.
+	-- Changes the Auction House count mode and retains the fixed-quantity draft.
+	function RQE:UpdateContributionMacroCountMode(frame, useObjectiveRemaining)
+		local state = frame and frame.macroState
+		if not state or not state.supportsObjectiveRemaining then return end
+		if (state.auctionObjectiveRemaining == true) == useObjectiveRemaining then
+			LayoutContributionMacroCount(frame, state)
+			return
+		end
+		state.draft.itemID = frame.macroIDInput:GetText()
+		state.draft.quantity = frame.macroQuantityInput:GetText()
+		state.auctionObjectiveRemaining = useObjectiveRemaining
+		local value, preview = RenderContributionMacro(state)
+		self:ShowCopyableReferenceText(state.name, frame.questTitle:GetText(), value,
+			{ macroState = state, macroBody = preview })
+	end
+
+	-- Fills the editable gossip target from the catalog and clears names left over from earlier IDs.
+	function RQE:UpdateContributionMacroObjectID(frame)
+		local state = frame and frame.macroState
+		if not state or not state.hasObject then return end
+		local input = frame.macroObjectIDInput:GetText()
+		if input == state.draft.objectID then return end
+		state.draft.objectID = input
+		local id = ReadContributionObjectID(input)
+		local name = id and RQE.API.GetDefaultObjectTitle(nil, id, true) or ""
+		if name:find("[|%c]") then name = "" end
+		state.objectName = name ~= "" and name or state.optionalObjectName and "" or nil
+		state.needsObjectName = name == "" and input:find("%S") ~= nil
+		state.objectLookupStatus = state.needsObjectName and (id and "Object ID missing from the catalog. Enter its name or clear the ID."
+			or "Enter a positive whole-number object ID or supply the name.") or nil
+		frame.macroObjectInput:SetText(name)
+		frame.macroStatus:SetText(state.objectLookupStatus or "")
+		self:RefreshContributionMacroCopy(frame, true)
+	end
+
+	-- Applies a manual object name or an intentional blank for object modes that allow one.
 	function RQE:UpdateContributionMacroObject(frame)
 		local state = frame and frame.macroState
 		if not state or not state.hasObject then return end
 		local objectName = (frame.macroObjectInput:GetText() or ""):match("^%s*(.-)%s*$")
 		objectName = objectName:match('^"(.*)"$') or objectName:match("^'(.*)'$") or objectName
-		if objectName == "" then
+		if objectName == "" and state.needsObjectName then
+			frame.macroStatus:SetText(state.objectLookupStatus)
+			return
+		end
+		if objectName == "" and not state.optionalObjectName then
 			frame.macroStatus:SetText("Enter an object name.")
 			return
 		end
 		state.objectName = objectName
-		frame.macroStatus:SetText("Updated object name.")
+		state.needsObjectName, state.objectLookupStatus = false, nil
+		frame.macroStatus:SetText(objectName == "" and "Using an unnamed object." or "Updated object name.")
 		self:RefreshContributionMacroCopy(frame)
 	end
 
@@ -2587,49 +3782,75 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 	function RQE:UpdateContributionMacroGossip(frame)
 		local state = frame and frame.macroState
 		if not state or not state.hasGossip then return end
-		local compact = (frame.macroGossipInput:GetText() or ""):gsub("%s+", "")
-		if compact == "" or not compact:match("^%d+[%d,]*$")
-			or compact:find(",,", 1, true) or compact:sub(-1) == "," then
+		local options = RQE.FormatGossipOptions(frame.macroGossipInput:GetText())
+		if not options then
 			frame.macroStatus:SetText("Enter comma-separated gossip indices, such as 0, 2, 4.")
 			return
 		end
-		state.gossipOptions = compact:gsub(",", ", ")
-		frame.macroGossipInput:SetText(state.gossipOptions)
-		frame.macroStatus:SetText("Updated gossip options to " .. state.gossipOptions .. ".")
+		state.gossipOptions = options
+		frame.macroGossipInput:SetText(options)
+		frame.macroStatus:SetText("Updated gossip options to " .. options .. ".")
 		self:RefreshContributionMacroCopy(frame)
 	end
 
-	-- Shows the contribution macro copy.
-	function RQE:ShowContributionMacroCopy(template)
-		if not ContributionLoaded() then return end
-		if type(template) ~= "table" or type(template.body) ~= "string" then return end
+	-- Applies the selected recipe to the copy dialog while retaining its draft inputs.
+	local function ShowContributionMacroRecipe(addon, state, template, mode)
+		local body = mode and mode.body or template.body
 		local primary, secondary = template.primaryNpcPlaceholder, template.secondaryNpcPlaceholder
 		local dualNPC = type(primary) == "string" and primary ~= ""
 			and type(secondary) == "string" and secondary ~= "" and secondary ~= primary
-		local name = not dualNPC and TargetNPC(true) or nil
-		local idKind, hasItemName, hasSpellName = MacroBodyIDKind(template.body)
-		local questID
-		if template.body:find("QUESTID", 1, true) and self.API and self.API.GetSuperTrackedQuestID then
-			local trackedID = self.API.GetSuperTrackedQuestID()
+		local name = not dualNPC and (primary or not state.modes) and TargetNPC(true) or nil
+		state.body, state.primary, state.secondary, state.dualNPC = body, primary, secondary, dualNPC
+		if primary and not dualNPC then state.npcValues[primary] = name end
+		state.idKind, state.hasItemName, state.hasSpellName = MacroBodyIDKind(body)
+		state.hasQuantity = body:find("NUMBER", 1, true) ~= nil
+		state.supportsObjectiveRemaining = template.name == "Auction House Purchase Macro"
+		local gossip = RQE.FindGossipCall(body)
+		state.hasObject = gossip ~= nil and gossip.name ~= primary and gossip.name ~= secondary
+		state.hasGossip = gossip ~= nil
+		state.originalGossipOptions = gossip and gossip.options
+		state.primaryLabel = MacroNPCButtonLabel(primary, template.primaryButtonText)
+		state.secondaryLabel = mode and mode.secondaryLabel or MacroNPCButtonLabel(secondary, template.secondaryButtonText)
+		state.questID = nil
+		if body:find("QUESTID", 1, true) and addon.API and addon.API.GetSuperTrackedQuestID then
+			local trackedID = addon.API.GetSuperTrackedQuestID()
 			if not (issecretvalue and issecretvalue(trackedID)) then
 				trackedID = tonumber(trackedID)
-				if trackedID and trackedID > 0 and trackedID % 1 == 0 then questID = trackedID end
+				if trackedID and trackedID > 0 and trackedID % 1 == 0 then state.questID = trackedID end
 			end
 		end
-		local state = {
-			body = template.body, primary = primary, secondary = secondary, dualNPC = dualNPC,
-			npcValues = { primary = name }, idKind = idKind, questID = questID,
-			hasItemName = hasItemName, hasSpellName = hasSpellName,
-			hasQuantity = template.body:find("NUMBER", 1, true) ~= nil,
-			hasObject = MacroHasObjectName(template.body, primary, secondary),
-			hasGossip = template.body:find("RQE.SelectMultipleGossipOptions(", 1, true) ~= nil,
-			originalGossipOptions = template.body:match('RQE%.SelectMultipleGossipOptions%(%s*".-"%s*,%s*([^)]-)%)'),
-			primaryLabel = MacroNPCButtonLabel(primary, template.primaryButtonText),
-			secondaryLabel = MacroNPCButtonLabel(secondary, template.secondaryButtonText),
-		}
-		return self:ShowCopyableReferenceText(template.name,
+		local value, preview = RenderContributionMacro(state)
+		return addon:ShowCopyableReferenceText(state.name,
 			dualNPC and "Choose NPC targets below" or (name or "Macro template"),
-			RenderContributionMacro(state), { macroState = state })
+			value, { macroState = state, macroBody = preview })
+	end
+
+	-- Opens a fresh macro copy dialog with the first recipe selected for a group.
+	function RQE:ShowContributionMacroCopy(template)
+		if not ContributionLoaded() then return end
+		if type(template) ~= "table" or type(template.body) ~= "string" then return end
+		local state = { name = template.name, modes = template.modes, modeIndex = 1, npcValues = {}, draft = {},
+			optionalObjectName = template.optionalObjectName }
+		local mode = state.modes and state.modes[1]
+		return ShowContributionMacroRecipe(self, state, mode and mode.template or template, mode)
+	end
+
+	-- Switches recipes and keeps shared inputs and captured targets available.
+	function RQE:ChooseContributionMacroMode(frame, index)
+		local state = frame.macroState
+		local mode = state and state.modes and state.modes[index]
+		if not mode then return end
+		if index == state.modeIndex then
+			frame.macroModeRow.choices[index]:SetChecked(true)
+			return
+		end
+		local draft = state.draft
+		if state.idKind then draft.itemID = frame.macroIDInput:GetText() end
+		if state.hasQuantity then draft.quantity = frame.macroQuantityInput:GetText() end
+		if state.hasObject then draft.objectName = frame.macroObjectInput:GetText() end
+		if state.hasGossip then draft.gossipOptions = frame.macroGossipInput:GetText() end
+		state.modeIndex = index
+		ShowContributionMacroRecipe(self, state, mode.template, mode)
 	end
 
 	-- Retains the public shortcut for the original Speak macro.
@@ -2915,6 +4136,287 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 		box:SetText(box.copyDisplayValue)
 	end
 
+	-- Builds the reusable dialog for copying all saved coordinates of one NPC or object.
+	local function CreateQuestEntityLocationFrame()
+		local frame = CreateFrame("Frame", "RQEQuestEntityLocationFrame", UIParent, "BackdropTemplate")
+		frame:SetPoint("CENTER")
+		frame:SetFrameStrata("DIALOG")
+		frame:SetClampedToScreen(true)
+		frame:SetMovable(true)
+		frame:EnableMouse(true)
+		frame:RegisterForDrag("LeftButton")
+		frame:SetScript("OnDragStart", frame.StartMoving)
+		frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
+		frame:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8",
+			edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 14,
+			insets = { left = 4, right = 4, top = 4, bottom = 4 } })
+		frame:SetBackdropColor(0.025, 0.035, 0.055, 0.98)
+		local title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+		title:SetPoint("TOP", 0, -14)
+		title:SetText("NPC and object coordinates")
+		local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
+		close:SetPoint("TOPRIGHT", -7, -6)
+		close:SetSize(22, 22)
+		-- Closes the coordinate lookup from its title bar.
+		close:SetScript("OnClick", function() frame:Hide() end)
+		local label = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		label:SetPoint("TOPLEFT", 24, -53)
+		label:SetText("ID")
+		local input = CreateFrame("EditBox", nil, frame, "InputBoxTemplate")
+		input:SetPoint("LEFT", label, "RIGHT", 12, 0)
+		input:SetSize(115, 24)
+		input:SetAutoFocus(false)
+		frame.idInput = input
+		frame.status = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		frame.status:SetPoint("TOPLEFT", 24, -111)
+		frame.status:SetJustifyH("LEFT")
+		frame.boxes, frame.kindChecks, frame.scopeChecks = {}, {}, {}
+		local panels = {}
+		local firstHeadingTop, labelSpace, sectionGap, footerSpace = 137, 18, 14, 38
+
+		-- Fit both panels to their wrapped text, sharing the available height when scrolling is needed.
+		local function fitCoordinatePanels()
+			local width = math.min(850, UIParent:GetWidth() - 36)
+			frame:SetWidth(width)
+			for _, box in ipairs(frame.boxes) do
+				box:SetWidth(math.max(1, width - 78))
+				ResizeMacroDatabaseCopy(frame, box, 0)
+			end
+			local fixedHeight = firstHeadingTop + 2 * labelSpace + sectionGap + footerSpace
+			local available = math.max(2, UIParent:GetHeight() - 36 - fixedHeight)
+			local pickupHeight = frame.boxes[1]:GetHeight() + 10
+			local stepHeight = frame.boxes[2]:GetHeight() + 10
+			-- Give the longer field any space the shorter one doesn't use.
+			pickupHeight = math.min(pickupHeight, math.max(math.floor(available / 2), available - stepHeight))
+			stepHeight = math.min(stepHeight, available - pickupHeight)
+			panels[1]:SetHeight(pickupHeight)
+			panels[2]:SetHeight(stepHeight)
+			frame:SetHeight(fixedHeight + pickupHeight + stepHeight)
+		end
+
+		-- Fills known target IDs automatically and builds both snippets from the same saved rows.
+		function frame:Lookup(kind, useTarget)
+			local lookup = RQE_Contribution and RQE_Contribution.GetQuestEntityLocationRows
+			local format = RQE_Contribution and RQE_Contribution.FormatQuestEntityLocations
+			local rows, missingTarget, reason
+			for key, check in pairs(self.scopeChecks) do check:SetChecked(key == self.scope) end
+			if self.scope == "current" and lookup then
+				lookup = RQE_Contribution.GetCurrentQuestEntityLocationRows
+				if not lookup then reason = "editionUnavailable" end
+			end
+			if useTarget then
+				local _, npcID = TargetNPC()
+				if npcID and lookup and format then rows, reason = lookup(kind, npcID) end
+				if rows and #rows > 0 then
+					self.idInput:SetText(tostring(npcID))
+					self.targetFilled = true
+					if self.idInput:HasFocus() then self.idInput:HighlightText() end
+				else
+					missingTarget = rows ~= nil
+					rows = nil
+					if self.targetFilled then
+						self.idInput:SetText("")
+					elseif self.kind == kind and self.idInput:GetText() ~= "" then
+						return -- Keep the current manual lookup and its copy selection.
+					end
+					self.targetFilled = false
+				end
+			elseif kind == "objects" then
+				self.targetFilled = false
+			end
+			self.kind = kind
+			for key, checkbox in pairs(self.kindChecks) do checkbox:SetChecked(key == kind) end
+			local text = self.idInput:GetText():match("^%s*(.-)%s*$")
+			local id = text:match("^%d+$") and tonumber(text)
+			local validID = id and id >= 1 and id <= 4294967295
+			local who = kind == "npcs" and "NPC" or "object"
+			local message, locations, coordinates = nil, "", ""
+			if validID and lookup and format and not rows then rows, reason = lookup(kind, id) end
+			if reason == "editionUnavailable" then
+				message = "Game version filtering is unavailable. Select All versions to view saved coordinates."
+			elseif text == "" then
+				message = missingTarget and "No coordinates for this target in this view. Enter an NPC ID."
+					or (kind == "npcs" and "Enter an NPC ID." or "Enter an object ID.")
+			elseif not validID then
+				message = "Enter a positive whole-number ID."
+			elseif not (lookup and format) then
+				message = "Contribution coordinate data is unavailable."
+			else
+				if #rows > 0 then
+					locations, coordinates = format(rows)
+					local noun = #rows == 1 and "coordinate" or "coordinates"
+					message = ("%d saved %s for %s %d."):format(#rows, noun, who, id)
+				else
+					message = ("No saved coordinates for %s %d%s."):format(who, id,
+						self.scope == "current" and " in this game version" or "")
+				end
+			end
+			self.status:SetText(message)
+			self.boxes[1]:SetSnippet(locations)
+			self.boxes[2]:SetSnippet(coordinates)
+			fitCoordinatePanels()
+		end
+
+		for index, key in ipairs({ "npcs", "objects" }) do
+			local kind = key
+			local check = CreateFrame("CheckButton", nil, frame, "UICheckButtonTemplate")
+			check:SetSize(24, 24)
+			check:SetPoint("LEFT", input, "RIGHT", 22 + (index - 1) * 76, 0)
+			local caption = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+			caption:SetPoint("LEFT", check, "RIGHT", 2, 0)
+			caption:SetText(kind == "npcs" and "NPC" or "Object")
+			-- Looks up the active NPC target when switching back from the object catalog.
+			check:SetScript("OnClick", function() frame:Lookup(kind, kind == "npcs" and frame.kind ~= kind) end)
+			frame.kindChecks[kind] = check
+		end
+
+		local previousCaption
+		for _, scopeKey in ipairs({ "current", "all" }) do
+			local scope = scopeKey
+			local check = CreateFrame("CheckButton", nil, frame, "UICheckButtonTemplate")
+			check:SetSize(24, 24)
+			if previousCaption then
+				check:SetPoint("LEFT", previousCaption, "RIGHT", 16, 0)
+			else
+				check:SetPoint("TOPLEFT", 24, -75)
+			end
+			local caption = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+			caption:SetPoint("LEFT", check, "RIGHT", 2, 0)
+			caption:SetText(scope == "current" and "Current game version" or "All versions")
+			if check.SetHitRectInsets then check:SetHitRectInsets(0, -caption:GetStringWidth() - 2, 0, 0) end
+			previousCaption = caption
+			-- Refresh both fields for the chosen scope, preserving a manually entered ID.
+			check:SetScript("OnClick", function()
+				frame.scope = scope
+				frame:Lookup(frame.kind, frame.kind == "npcs" and (frame.targetFilled or input:GetText() == ""))
+			end)
+			frame.scopeChecks[scope] = check
+		end
+
+		for index, caption in ipairs({ "Locations", "Coordinates" }) do
+			local heading = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+			if index == 1 then
+				heading:SetPoint("TOPLEFT", frame, "TOPLEFT", 24, -firstHeadingTop)
+				heading:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -24, -firstHeadingTop)
+			else
+				heading:SetPoint("TOPLEFT", panels[1], "BOTTOMLEFT", 0, -sectionGap)
+				heading:SetPoint("TOPRIGHT", panels[1], "BOTTOMRIGHT", 0, -sectionGap)
+			end
+			heading:SetJustifyH("LEFT")
+			heading:SetText(caption)
+			local panel = CreateFrame("Frame", nil, frame, "BackdropTemplate")
+			panel:SetPoint("TOPLEFT", heading, "TOPLEFT", 0, -labelSpace)
+			panel:SetPoint("TOPRIGHT", heading, "TOPRIGHT", 0, -labelSpace)
+			panels[index] = panel
+			panel:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8",
+				edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 10 })
+			panel:SetBackdropColor(0.04, 0.04, 0.05, 0.92)
+			if RQE.UI then RQE.UI:StyleSearchBox(panel) end
+			local scroll = CreateFrame("ScrollFrame", nil, panel, "UIPanelScrollFrameTemplate")
+			scroll:SetPoint("TOPLEFT", 5, -5)
+			scroll:SetPoint("BOTTOMRIGHT", -25, 5)
+			local box = CreateFrame("EditBox", nil, scroll)
+			scroll:SetScrollChild(box)
+			box:SetMultiLine(true)
+			box:SetAutoFocus(false)
+			box:SetFontObject("GameFontHighlight")
+			box:SetMaxLetters(0)
+			box:SetHyperlinksEnabled(false)
+			box:SetJustifyV("TOP")
+			frame.boxes[index] = box
+			-- Fit the focused or unfocused text inside the existing panel without moving it during a copy.
+			local function showCopyText(value)
+				box:SetText(value)
+				ResizeMacroDatabaseCopy(frame, box, panel:GetHeight() - 10)
+				box:SetCursorPosition(0)
+			end
+			-- Shows readable indentation in the preview and keeps the original tabs for copying.
+			function box:SetSnippet(value)
+				self.copyDisplayValue = value
+				local indent = value:match("^\t*")
+				self.previewValue = value:sub(#indent + 1):gsub("\n" .. indent, "\n"):gsub("\t", "    ")
+				self:SetText(self:HasFocus() and value or self.previewValue)
+				self:SetCursorPosition(0)
+				scroll:SetVerticalScroll(0)
+				if self:HasFocus() then self:HighlightText() end
+			end
+			-- Selects the full database-indented snippet for Ctrl+C whenever focus enters the field.
+			box:SetScript("OnEditFocusGained", function(edit)
+				showCopyText(edit.copyDisplayValue or "")
+				edit:HighlightText()
+			end)
+			-- Restores the readable preview after copying or tabbing to the other field.
+			box:SetScript("OnEditFocusLost", function(edit) showCopyText(edit.previewValue or "") end)
+			-- Selects the complete snippet again on subsequent clicks.
+			box:SetScript("OnMouseUp", function(edit)
+				if not edit:HasFocus() then edit:SetFocus() end
+				edit:HighlightText()
+			end)
+			-- Restores the generated value if the player tries to edit the copy field.
+			box:SetScript("OnTextChanged", function(edit, userInput)
+				if userInput then edit:SetText(edit.copyDisplayValue); edit:HighlightText() end
+			end)
+			local nextIndex = index % 2 + 1
+			-- Moves keyboard focus between the two independent copy fields.
+			box:SetScript("OnTabPressed", function(edit) edit:ClearFocus(); frame.boxes[nextIndex]:SetFocus() end)
+			-- Closes the lookup when Escape is pressed inside a snippet.
+			box:SetScript("OnEscapePressed", function() frame:Hide() end)
+		end
+		-- Refreshes both snippets as the player types without taking focus away from the ID field.
+		input:SetScript("OnTextChanged", function(_, userInput)
+			if userInput then
+				frame.targetFilled = false
+				frame:Lookup(frame.kind)
+			end
+		end)
+		-- Selects the location snippet for immediate copying when an ID has a match.
+		local function selectLocations()
+			if frame.boxes[1].copyDisplayValue ~= "" then input:ClearFocus(); frame.boxes[1]:SetFocus() end
+		end
+		input:SetScript("OnEnterPressed", selectLocations)
+		input:SetScript("OnTabPressed", selectLocations)
+		-- Closes the lookup from the ID field.
+		input:SetScript("OnEscapePressed", function() frame:Hide() end)
+		frame:RegisterEvent("UI_SCALE_CHANGED")
+		frame:RegisterEvent("DISPLAY_SIZE_CHANGED")
+		-- Refit an open lookup when the available screen space or text wrapping changes.
+		frame:SetScript("OnEvent", function(self) if self:IsShown() then fitCoordinatePanels() end end)
+		-- Releases focus from every editable region when the window is dismissed.
+		frame:SetScript("OnHide", function()
+			input:ClearFocus()
+			for _, box in ipairs(frame.boxes) do box:ClearFocus() end
+		end)
+		local hint = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+		hint:SetPoint("BOTTOMRIGHT", -24, 14)
+		hint:SetText("Click a field, then Ctrl+C to copy  |  Esc to close")
+		if RQE.UI then
+			RQE.UI:StylePanel(frame, 0.98, "menu")
+			RQE.UI:StyleIconButton(close, "Close", { size = 22 })
+			RQE.UI:StyleSearchBox(input)
+		end
+		input:SetTextInsets(12, 10, 0, 0)
+		RegisterEscape(frame)
+		return frame
+	end
+
+	-- Opens in NPC mode with the current target's ID or a blank field ready for typing.
+	function RQE:ShowQuestEntityLocationLookup()
+		if not ContributionLoaded() then return end
+		self:CloseQuestFilterMenus()
+		if self.QuestReferenceLinkFrame then self.QuestReferenceLinkFrame:Hide() end
+		if self.CombinedContributionCopyFrame then self.CombinedContributionCopyFrame:Hide() end
+		local frame = self.QuestEntityLocationFrame or CreateQuestEntityLocationFrame()
+		self.QuestEntityLocationFrame = frame
+		frame.idInput:SetText("")
+		frame.targetFilled = false
+		frame.scope = "current"
+		frame:Show()
+		frame:Lookup("npcs", true)
+		frame.idInput:SetFocus()
+		if frame.targetFilled then frame.idInput:HighlightText() end
+		return frame
+	end
+
 	-- Validates the database selection and refreshes one or both coordinate snippets.
 	function RQE:RefreshCombinedContributionCopy(frame, index)
 		if not frame then return end
@@ -2967,12 +4469,9 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 
 	-- Recaptures live data for the requested snippet, or for all snippets when no index is supplied.
 	local function UpdateCombinedContributionCopy(frame, index)
-		if not index or index == 2 then
-			local _, pickup = TargetNPCCopyValue("table")
-			SetCombinedCopyText(frame, 2, pickup)
-		end
+		if not index then frame.pickupControls:Refresh() end
 		if not index or index == 3 then frame.descriptionValue = CombinedTurnInDescription() end
-		if index ~= 2 then RQE:RefreshCombinedContributionCopy(frame, index) end
+		RQE:RefreshCombinedContributionCopy(frame, index)
 	end
 
 	-- Adds a themed update button and selects its refreshed text for copying when clicked.
@@ -2983,6 +4482,10 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 		button:SetText(index and "Update" or "Update All")
 		-- Refreshes the requested data and focuses the corresponding copy box.
 		button:SetScript("OnClick", function()
+			if index == 2 then
+				frame.pickupControls:Refresh(true)
+				return
+			end
 			UpdateCombinedContributionCopy(frame, index)
 			local box = frame.boxes[index or 1]
 			box:SetFocus()
@@ -2996,6 +4499,7 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 		if not ContributionLoaded() then return end
 		self:CloseQuestFilterMenus()
 		if self.QuestReferenceLinkFrame then self.QuestReferenceLinkFrame:Hide() end
+		if self.QuestEntityLocationFrame then self.QuestEntityLocationFrame:Hide() end
 		local frame = self.CombinedContributionCopyFrame
 		if not frame then
 			frame = CreateFrame("Frame", "RQECombinedContributionCopyFrame", UIParent, "BackdropTemplate")
@@ -3013,7 +4517,7 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 			frame.title:SetPoint("TOP", 0, -14)
 			frame.title:SetText("Quest contribution snippets")
 			frame.boxes = {}
-			local labels = { "Locations", "Pickup NPC", "Turn-in description and coordinates" }
+			local labels = { "Locations", "Pickup NPC/object", "Turn-in description and coordinates" }
 			local heights = { 88, 80, 150 }
 			local previous
 			for index, labelText in ipairs(labels) do
@@ -3056,8 +4560,19 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 				box:SetScript("OnEscapePressed", function() frame:Hide() end)
 				if self.UI then self.UI:StyleSearchBox(box) end
 				box:SetTextInsets(12, 10, 6, 4)
-			CreateCombinedCopyUpdateButton(frame, box, "RIGHT", 0, index)
+				CreateCombinedCopyUpdateButton(frame, box, "RIGHT", 0, index)
 				previous = box
+				if index == 2 then
+					-- Updates only the middle copy box and selects it when the player applies a draft.
+					frame.pickupControls = self:CreateContributionPickupControls(frame, false, function(_, text, selectResult)
+						SetCombinedCopyText(frame, 2, text)
+						if selectResult then box:SetFocus() end
+						if box:HasFocus() then box:HighlightText() end
+					end)
+					frame.pickupControls:SetPoint("TOPLEFT", box, "BOTTOMLEFT", 0, -10)
+					frame.pickupControls:SetPoint("TOPRIGHT", box, "BOTTOMRIGHT", 0, -10)
+					previous = frame.pickupControls
+				end
 			end
 			frame.comment = CreateFrame("CheckButton", nil, frame, "UICheckButtonTemplate")
 			frame.comment:SetSize(24, 24)
@@ -3167,6 +4682,7 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 				for _, box in ipairs(frame.boxes) do box:ClearFocus() end
 				frame.questIDInput:ClearFocus()
 				frame.stepInput:ClearFocus()
+				frame.pickupControls:ClearInputFocus()
 			end)
 			if self.UI then
 				self.UI:StylePanel(frame, 0.98, "menu")
@@ -3179,7 +4695,7 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 			RegisterEscape(frame)
 			self.CombinedContributionCopyFrame = frame
 		end
-		frame:SetSize(math.min(960, UIParent:GetWidth() - 40), 595)
+		frame:SetSize(math.min(960, UIParent:GetWidth() - 40), 605 + frame.pickupControls:GetHeight())
 		frame.comment:SetChecked(false)
 		frame.existing:SetChecked(false)
 		frame.questIDInput:SetText("")
@@ -3189,6 +4705,7 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 		for _, box in ipairs(frame.boxes) do
 			box:SetWidth(boxWidth)
 		end
+		frame.pickupControls:Reset()
 		UpdateCombinedContributionCopy(frame)
 		frame:Show()
 		frame.boxes[1]:SetFocus()
@@ -3199,51 +4716,101 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 	-- Chooses an NPC button label appropriate to the description template.
 	local function DescriptionNPCButtonLabel(name, objectPlaceholder)
 		if objectPlaceholder == "OBJECT/NPC" then return "Target NPC" end
-		if name:find("^Kill") then return "Kill target" end
+		if name:find("^Kill") or name == "Defeat & Loot" then return "Kill target" end
 		if name:find("^Speak") then return "Speak target" end
 		if name:find("^Weaken") then return "Weaken target" end
 		if name:find("Interact") then return "Interact target" end
 		return "NPC target"
 	end
 
-	-- Builds a standalone quantity snippet or inserts the current fields into a full description.
+	-- Returns the authored NPC name once it can be used by a targeting command.
+	local function MatchingDescriptionNPCName(state)
+		local name = IsDescriptionNPCMode(state.targetMode) and state.npcDraft and state.npcDraft.name or state.matchingNPCName
+		name = name and name:match("^%s*(.-)%s*$")
+		if name == "" or (name and name:find("%c")) then return nil end
+		return name
+	end
+
+	-- Checks whether the author has entered an ID or name for the selected object.
+	local function HasCastSpellObjectTarget(state)
+		local draft = state.targetMode ~= "npc" and state.objectDraft
+		return draft and ((draft.id and draft.id:find("%S")) or (draft.name and draft.name:find("%S")))
+	end
+
+	-- Builds the spell description outline with the selected action source and any authored target.
+	local function CastSpellDescriptionOutline(state)
+		local spell = "{spell:SPELLID:SPELL}"
+		local description
+		if state.castSpellSource == "actionBar" then
+			description = ("Use Button |cFFffcc33#%s:|r %s"):format(state.castSpellActionButton or "NUMBER", spell)
+		elseif state.castSpellSource == "player" then
+			description = (state.castSpellVerb == "use" and "Use " or "Cast ") .. spell
+		else
+			description = "Cast " .. spell .. " (extra action button)"
+		end
+		if HasCastSpellObjectTarget(state) or (state.targetMode == "npc" and MatchingDescriptionNPCName(state)) then
+			local count = state.quantityPlaceholder or "|cFFffcc33{objectiveRemaining}|r"
+			description = description .. " on " .. count .. " " .. descriptionTargetMarker
+		end
+		return description .. " at SUBZONE, ZONE."
+	end
+
+	local turnInAddonInstruction = "by selecting the questID/questName in the RQE addon frame."
+
+	-- Returns copyable Lua and the unescaped body used by the description preview.
 	local function RenderContributionDescription(state)
 		if state.needsItemName and not state.itemName then return "" end
+		if state.followUpStatus then return "" end
 		if state.inventoryCount then
 			if not state.itemName then return "" end
 			local mint = RQE.FontColorOptions["Pale Mint"].hex
 			return ("|cFF%s{inventoryCount:%d}|r {item:%d:%s}"):format(mint, state.itemID, state.itemID, state.itemName)
 		end
-		if state.targetMode and not state.targetReference then return "" end
-		local description = state.text
-		if state.hasQuantity then
+		if state.targetMode and state.targetMode ~= "addon" and not state.targetReference then return "" end
+		local description = state.castSpellSource and CastSpellDescriptionOutline(state)
+			or (state.purchaseSource == "auction" and state.auctionText or state.text)
+		if state.targetMode == "npcOrAddon" then
+			description = description:gsub("%.$", "") .. " or " .. turnInAddonInstruction
+		elseif state.targetMode == "addon" then
+			description = "Turn in the quest " .. turnInAddonInstruction
+		end
+		if state.weakenAction then
+			local target = "{npc:NPCID:" .. (state.npcPlaceholder or "NPCTARGET") .. "}"
+			local reference
+			if state.weakenAction == "item" then
+				reference = state.itemID and state.itemName
+					and ("{item:%d:%s}"):format(state.itemID, state.itemName) or weakenItemPlaceholder
+			elseif state.weakenAction == "spell" then
+				reference = state.spellID and ("{spell:%d:%s}"):format(state.spellID, state.spellName or "SPELLNAME")
+					or weakenSpellPlaceholder
+			end
+			if reference and state.weakenRequireShift then reference = reference .. " (Holding Shift)" end
+			local omitCount = not state.useObjectiveRemaining and state.quantity == 1
+			description = WeakenWithFollowUp(target, state.health, state.weakenAction, reference, omitCount)
+		end
+		if state.hasQuantity and (state.quantityOnly or state.quantityPlaceholder) then
 			local quantity = state.useObjectiveRemaining and "{objectiveRemaining}" or tostring(state.quantity or "##")
 			local quantityCode = "|cFFffcc33" .. quantity .. "|r"
 			if state.quantityOnly then return quantityCode end
-			-- Replaces the template count before inserting names or other user-supplied text.
-			description = description:gsub(state.quantityPlaceholder, function()
-				return quantityCode
-			end)
+			if state.omitSingleCount and not state.useObjectiveRemaining and state.quantity == 1 then
+				description = description:gsub(state.quantityPlaceholder .. " ", "", 1)
+			else
+				-- Replaces the template count before inserting names or other user-supplied text.
+				description = description:gsub(state.quantityPlaceholder, function()
+					return quantityCode
+				end)
+			end
 		end
-		if state.npcPlaceholder then
-			local fallback = state.npcPlaceholder == "NPC" and "NPC" or "NPCNAME"
-			local npcReference = state.npcReference or "{npc:NPCID:" .. fallback .. "}"
-			description = description:gsub("{npc:NPCID:" .. state.npcPlaceholder .. "}",
-				-- Returns the NPC reference.
-				function() return npcReference end)
-		end
-		-- Returns the location.
-		description = description:gsub("SUBZONE, ZONE", function() return state.location end)
-			-- Substitutes the chosen nearby-body item label in the description.
-			:gsub("{item:71967:item}", function()
-				return "{item:71967:" .. state.nearBodyItemLabel .. "}"
-			end)
-		if state.itemID or state.itemName then
-			-- Rebuilds an item reference with the chosen item ID and name.
+		-- Uses the existing fallback label for the near-body action when no item ID is entered.
+		description = description:gsub("{item:71967:item}", function()
+			return "{item:71967:" .. state.nearBodyItemLabel .. "}"
+		end, 1)
+		if not state.weakenAction and (state.itemID or state.itemName) then
+			-- Replaces the template's item slot before adding any user-authored names or notes.
 			description = description:gsub("{item:%d+:[^}]+}", function(reference)
 				local sourceID, sourceName = reference:match("{item:(%d+):([^}]+)}")
 				return "{item:" .. (state.itemID or sourceID) .. ":" .. (state.itemName or sourceName) .. "}"
-			end)
+			end, 1)
 		end
 		if state.hasObjectItemOption and state.useObjectItem then
 			description = RQE.API.RewriteGroundCollectionReference(description, {
@@ -3251,11 +4818,19 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 				is3D = state.use3DObject, allowPlaceholder = true,
 			}) or description
 		end
-		if state.spellID or state.spellName then
+		if not state.weakenAction and (state.spellID or state.spellName) then
 			-- Replaces the spell placeholder with the selected spell reference.
 			description = description:gsub("{spell:SPELLID:SPELL}", function()
 				return "{spell:" .. (state.spellID or "SPELLID") .. ":" .. (state.spellName or "SPELL") .. "}"
 			end)
+		end
+		-- Fills the authored location before adding references or user text.
+		description = description:gsub("SUBZONE, ZONE", function() return state.location end)
+		if state.npcPlaceholder then
+			local fallback = state.npcPlaceholder == "NPC" and "NPC" or "NPCNAME"
+			local npcReference = state.npcReference or "{npc:NPCID:" .. fallback .. "}"
+			-- Inserts the selected NPC without interpreting characters in its name as replacements.
+			description = description:gsub("{npc:NPCID:" .. state.npcPlaceholder .. "}", function() return npcReference end)
 		end
 		if state.hasNearbyObject then
 			local tag = state.use3DObject and "object3d" or "object"
@@ -3269,19 +4844,223 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 			-- Returns the object value.
 			description = description:gsub(state.objectPlaceholder, function() return state.objectValue end)
 		end
-		if state.targetMode then
+		if state.targetMode and state.targetReference then
 			-- Insert the selected reference literally, including punctuation and percent signs in names.
 			description = description:gsub(descriptionTargetMarker, function() return state.targetReference end, 1)
 		end
-		return 'description = "' .. EscapeLuaString(description) .. '",'
+		if state.dialogue and state.dialogue ~= "" then
+			description = description:gsub("%.$", "") .. ' and select "' .. state.dialogue .. '".'
+		end
+		if state.followUpItem then
+			local item = state.followUpItem
+			local target = state.lootPreset == "count" and "the fallen enemies" or "the fallen target"
+			description = description .. ("\n\nUse {item:%d:%s} near %s."):format(item.id, item.name, target)
+		end
+		if state.waypoint then
+			local point = state.waypoint
+			local title = state.waypointTitle or "Waypoint"
+			description = ('|cFF00ff00%s @|r {coords:%.2f,%.2f,%d;waypointTitle:"%s"}.\n\n'):format(
+				title, point.x, point.y, point.mapID, title) .. description
+		end
+		if state.note and state.note ~= "" then
+			description = description .. "\n\n|cFFFF3333" .. state.note .. "|r"
+		end
+		return 'description = "' .. EscapeLuaString(description) .. '",', description
+	end
+
+	local matchingDescriptionRecipes = {
+		["Interact with NPC"] = "Interact Macro",
+		["Kill Mob +Use Item near body"] = "Kill and Use Item Macro",
+		["Kill Mobs"] = "Kill macro",
+		["Speak with NPC"] = "Speak with Target Macro",
+		["Turn In Quest"] = "Turn In Quest Macro",
+		["Use ITEM at LOCATION"] = "Simple Use Macro",
+		["Weaken NPC"] = "Weaken Target Macro",
+	}
+
+	-- Checks whether this description and target type support automatic macro selection.
+	function RQE:CanResolveContributionDescriptionMacro(state)
+		local name = state and state.descriptionTemplateName
+		if name == "Turn In Quest" then return IsDescriptionNPCMode(state.targetMode) end
+		return matchingDescriptionRecipes[name] ~= nil or name == "Cast Spell on Object/NPC" or name == "Defeat & Loot"
+			or name == "Look/Interact with Object near NPC" or name == "Purchase Item from Merchant/Auction House"
+			or name == "Use Item on Object/NPC"
+	end
+
+	-- Looks up the original recipe, reusing a cached template list when the caller provides it.
+	local function MatchingDescriptionRecipe(state, name)
+		if state.matchingRecipes then return state.matchingRecipes[name] end
+		local getTemplates = RQE_Contribution and RQE_Contribution.GetStepEditorMacroTemplates
+		if not getTemplates then return nil end
+		for _, recipe in ipairs(getTemplates()) do
+			if recipe.name == name then return recipe end
+		end
+	end
+
+	-- Resolves the selected spell action and its tooltip metadata for a single macroArray entry.
+	local function ResolveMatchingCastSpellMacro(state, npc)
+		local spellID = tonumber(state.spellID)
+		if not spellID or spellID < 1 or spellID % 1 ~= 0 or not state.spellName then
+			return nil, "Enter a spell ID to generate the macro."
+		end
+		local source = state.castSpellSource or "extra"
+		local command, hint
+		if source == "extra" then
+			command = "/click ExtraActionButton1"
+			if npc then command = "#showtooltip\n/tar " .. npc .. "\n/tm 0\n/tm ~2\n" .. command end
+			if HasCastSpellObjectTarget(state) then hint = "Aim the extra action at the object if a targeting cursor appears." end
+		else
+			if source == "actionBar" then
+				local button = tonumber(state.castSpellActionButton)
+				if not button or button < 1 or button > 12 or button % 1 ~= 0 then
+					return nil, "Enter an action bar button number from 1 to 12."
+				end
+				command = "/click ActionButton" .. button
+			else
+				local verb = state.castSpellVerb == "use" and "use" or "cast"
+				command = "/" .. verb .. " " .. state.spellName
+			end
+			local targeting = npc and ("/tar " .. npc .. "\n/cleartarget [dead]\n/tm 0\n/tm ~7\n") or ""
+			command = "#showtooltip\n" .. targeting .. command
+			if HasCastSpellObjectTarget(state) then hint = "Aim the ability at the object if a targeting cursor appears." end
+		end
+		local entry = {
+			macro = command, spellIDTooltip = spellID,
+			iconFileID = state.spellIconFileID and tostring(state.spellIconFileID) or nil,
+		}
+		return { body = command, macroArray = { entry } }, nil, hint
+	end
+
+	-- Resolves a description's macro commands, saved macro type, and any message for the author.
+	function RQE:ResolveContributionDescriptionMacro(state)
+		if not self:CanResolveContributionDescriptionMacro(state) then
+			return nil, "No matching macro is available for this description and target."
+		end
+		local description = state.descriptionTemplateName
+		if state.targetMode and not state.targetReference then
+			return nil, "Correct the target fields to generate the macro."
+		end
+		local objectTarget = state.targetMode and not IsDescriptionNPCMode(state.targetMode)
+		local npc = MatchingDescriptionNPCName(state)
+		local recipeName = matchingDescriptionRecipes[description]
+		local itemID, itemName = state.itemID, state.itemName
+		local useObjectiveRemaining, hint
+
+		if description == "Cast Spell on Object/NPC" then
+			return ResolveMatchingCastSpellMacro(state, not objectTarget and npc)
+		elseif description == "Defeat & Loot" then
+			if state.followUpStatus then return nil, state.followUpStatus end
+			if state.followUpItem then
+				recipeName = "Kill and Use Item Macro"
+				itemID, itemName = state.followUpItem.id, state.followUpItem.name
+			else
+				recipeName = "Kill macro"
+			end
+		elseif description == "Look/Interact with Object near NPC" then
+			local hasObject = state.objectID and state.objectID ~= "" or state.objectName and state.objectName ~= ""
+			recipeName = hasObject and "Interact with Object near NPC Macro" or "Look At/Near NPC"
+		elseif description == "Purchase Item from Merchant/Auction House" then
+			local auction = state.purchaseSource == "auction"
+			recipeName = auction and "Auction House Purchase Macro" or "Merchant Buy Macro"
+			if not itemID or not itemName then
+				return nil, state.itemLookupStatus or "Enter an item ID to generate the macro."
+			end
+			if not auction and not npc then return nil, "Choose a merchant NPC to generate the macro." end
+			useObjectiveRemaining = auction and state.useObjectiveRemaining
+			if not useObjectiveRemaining and not state.quantity then
+				return nil, "Enter a fixed quantity to generate the macro."
+			end
+		elseif description == "Use Item on Object/NPC" then
+			recipeName = objectTarget and "Simple Use Macro" or "Use on Target Macro"
+			if objectTarget then hint = "Use the macro, then click the object if a targeting cursor appears." end
+		end
+
+		local template = MatchingDescriptionRecipe(state, recipeName)
+		if not template then return nil, "The matching macro template is unavailable." end
+		local primary = template.primaryNpcPlaceholder
+		if primary and not npc then return nil, "Choose an NPC target to generate the macro." end
+		if template.hasGossip and state.matchingGossipError then return nil, state.matchingGossipError end
+		local body = ContributionPurchaseMacroBody(template.body, useObjectiveRemaining)
+		if recipeName == "Simple Use Macro" or recipeName == "Use on Target Macro" then
+			body = body:gsub("^#showtooltip\n", "#showtooltip item:ITEMID\n", 1)
+		end
+		if description == "Weaken NPC" and state.weakenAction ~= "interact" then
+			local condition = state.weakenRequireShift and "[mod:shift,@target,exists,nodead]" or "[@target,exists,nodead]"
+			if state.weakenAction == "item" then
+				body = body .. "\n/use " .. condition .. " item:ITEMID"
+			elseif state.weakenAction == "spell" then
+				if not state.spellID or not state.spellName then return nil, "Enter a spell ID to generate the macro." end
+				body = body .. "\n/cast " .. condition .. " SPELLNAME"
+			end
+			if state.weakenRequireShift then
+				hint = state.health and ("Hold Shift for the follow-up when the target reaches %d%% health."):format(state.health)
+					or "Hold Shift for the follow-up once the target is weakened."
+			end
+		end
+		local idKind = MacroBodyIDKind(body)
+		if idKind == "item" and (not itemID or not itemName) then
+			return nil, state.itemLookupStatus or "Enter an item ID to generate the macro."
+		end
+		local commands = BuildContributionMacroBody({
+			body = body, idKind = idKind, itemID = itemID, itemName = itemName, spellName = state.spellName,
+			quantity = state.purchaseSource and state.quantity, primary = primary, npcValues = primary and { [primary] = npc } or {},
+			gossipOptions = state.matchingGossipOptions or "0",
+		})
+		return { body = commands, recipeName = recipeName }, nil, hint
+	end
+
+	-- Converts the shared result to the flyout's copyable database format and raw preview text.
+	local function RenderMatchingDescriptionMacro(state)
+		local macro, message, hint = RQE:ResolveContributionDescriptionMacro(state)
+		if not macro then return "", message, hint end
+		if not macro.macroArray then return RQE.FormatMacroForDatabase(macro.body), nil, hint, macro.body end
+		local entry = macro.macroArray[1]
+		local iconField = entry.iconFileID
+			and (', iconFileID = "%s"'):format(EscapeLuaString(entry.iconFileID)) or ""
+		local value = ('\t\t\t\tmacroArray = {\n\t\t\t\t\t{ macro = "%s", spellIDTooltip = %d%s },\n\t\t\t\t},')
+			:format(EscapeLuaString(entry.macro), entry.spellIDTooltip, iconField)
+		return value, nil, hint, macro.body
+	end
+
+	-- Updates the separate read-only macro line while preserving the author's focus.
+	local function RefreshMatchingDescriptionMacro(frame)
+		local state, ui = frame.descriptionState, frame.descriptionFlyout
+		if not (ui and state.flyout and state.showMatchingMacro and RQE:CanResolveContributionDescriptionMacro(state)) then return end
+		local value, message, hint, body = RenderMatchingDescriptionMacro(state)
+		local box = ui.matchingMacroCopy
+		local oldCopyHeight = box:GetHeight()
+		box.copyDisplayValue = value:gsub("|", "||")
+		box:SetText(box.copyDisplayValue)
+		ResizeMacroDatabaseCopy(frame, box)
+		box:SetShown(value ~= "")
+		if value == "" then box:ClearFocus()
+		elseif box:HasFocus() then box:HighlightText() end
+		ui.matchingMacroStatus:SetText(message or "")
+		ui.matchingMacroStatus:SetShown(value == "")
+		ui.matchingMacroHint:SetText(hint or "")
+		local hasHint = value ~= "" and hint ~= nil
+		local hasPreview = value ~= "" and body ~= nil
+		local previewHeightChange = SetMacroCommandPreview(frame, ui.matchingMacroPreview,
+			ui.matchingMacroPreviewContent, ui.matchingMacroPreviewText, body)
+		if hasHint ~= (state.matchingMacroHasHint == true) or box:GetHeight() ~= oldCopyHeight
+			or hasPreview ~= (state.matchingMacroHasPreview == true) or previewHeightChange ~= 0 then
+			state.matchingMacroHasHint = hasHint
+			state.matchingMacroHasPreview = hasPreview
+			LayoutDescriptionFlyout(frame)
+		end
 	end
 
 	-- Refreshes the description copy without moving keyboard focus during automatic or live field updates.
 	function RQE:RefreshContributionDescriptionCopy(frame, keepFocus)
 		local state = frame and frame.descriptionState
 		if not state or not frame:IsShown() then return end
-		SetReferenceCopyValue(frame, RenderContributionDescription(state))
-		if state.itemLookupStatus then frame.macroStatus:SetText(state.itemLookupStatus) end
+		local value, body = RenderContributionDescription(state)
+		SetReferenceCopyValue(frame, value)
+		SetDescriptionFlyoutPreview(frame, body)
+		RefreshMatchingDescriptionMacro(frame)
+		if state.flyout and frame.editBox:HasFocus() then frame.editBox:HighlightText() end
+		local lookupStatus = state.itemLookupStatus or state.followUpStatus
+		if lookupStatus then frame.macroStatus:SetText(lookupStatus) end
 		if not keepFocus then
 			SelectReferenceText(frame)
 			QueueReferenceSelection(frame)
@@ -3291,8 +5070,8 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 	-- Rebuilds the selected target link from its editable fields, retaining an invalid draft for correction.
 	function RQE:UpdateContributionDescriptionTarget(frame, keepFocus)
 		local state = frame and frame.descriptionState
-		if not state or not state.targetMode then return end
-		local isNPC = state.targetMode == "npc"
+		if not state or not state.targetMode or state.targetMode == "addon" then return end
+		local isNPC = IsDescriptionNPCMode(state.targetMode)
 		local draft = isNPC and state.npcDraft or state.objectDraft
 		local idInput, nameInput = frame.descriptionTargetIDInput, frame.descriptionTargetNameInput
 		draft.id, draft.name = idInput:GetText(), nameInput:GetText()
@@ -3313,6 +5092,8 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 		if not id then
 			state.targetReference = nil
 			SetReferenceCopyValue(frame, "")
+			SetDescriptionFlyoutPreview(frame)
+			RefreshMatchingDescriptionMacro(frame)
 			return
 		end
 		if isNPC and id == "" and not draft.seenID and name ~= "" and name == draft.seenName then
@@ -3320,7 +5101,7 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 		else
 			if id == "" then id = isNPC and "NPCID" or "OBJECTID" end
 			if name == "" then name = isNPC and state.targetNPCDefault or "OBJECTNAME" end
-			state.targetReference = string.format("{%s:%s:%s}", state.targetMode, id, name)
+			state.targetReference = string.format("{%s:%s:%s}", isNPC and "npc" or state.targetMode, id, name)
 		end
 		frame.macroStatus:SetText("")
 		self:RefreshContributionDescriptionCopy(frame, keepFocus)
@@ -3329,28 +5110,40 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 	-- Switches target format while keeping typed object fields apart from automatic NPC updates.
 	function RQE:SetContributionDescriptionTargetMode(frame, mode)
 		local state = frame and frame.descriptionState
-		if not state or not state.targetMode or not frame.descriptionTargetModes[mode] then return end
+		local check = frame and frame.descriptionTargetModes and frame.descriptionTargetModes[mode]
+		local turnIn = state and state.descriptionTemplateName == "Turn In Quest"
+		if not state or not state.targetMode or not check or (check.turnInOnly and not turnIn) then return end
 		if state.targetMode == mode then
 			frame.descriptionTargetModes[mode]:SetChecked(true)
 			return
 		end
 		state.targetMode = mode
 		ShowDescriptionTargetFields(frame)
-		if mode == "npc" then
+		local isNPC = IsDescriptionNPCMode(mode)
+		local title = state.castSpellMacroOnly and "Macro template" or "Description template"
+		frame.questTitle:SetText(isNPC and state.npcDraft.name ~= "" and state.npcDraft.name or title)
+		frame.questTitle:SetHeight(frame.questTitle:GetStringHeight())
+		if mode == "addon" then
+			state.targetReference = nil
+			frame.macroStatus:SetText("")
+			self:RefreshContributionDescriptionCopy(frame, true)
+		elseif isNPC then
 			local name, id = TargetNPC(true)
 			if name ~= state.npcDraft.seenName or id ~= state.npcDraft.seenID then
-				return self:UpdateContributionDescriptionNPC(frame, true)
+				self:UpdateContributionDescriptionNPC(frame, true)
+			else
+				self:UpdateContributionDescriptionTarget(frame, true)
 			end
+		else
+			self:UpdateContributionDescriptionTarget(frame, true)
 		end
-		frame.questTitle:SetText(mode == "npc" and state.npcDraft.name ~= "" and state.npcDraft.name or "Description template")
-		frame.questTitle:SetHeight(frame.questTitle:GetStringHeight())
-		self:UpdateContributionDescriptionTarget(frame, true)
+		if turnIn then LayoutDescriptionFlyout(frame) end
 	end
 
 	-- Refreshes the description's target, using its name alone or restoring placeholders when needed.
 	function RQE:UpdateContributionDescriptionNPC(frame, keepFocus)
 		local state = frame and frame.descriptionState
-		if not state or not state.hasNPCButton or (state.targetMode and state.targetMode ~= "npc") then return end
+		if not state or not state.hasNPCButton or (state.targetMode and not IsDescriptionNPCMode(state.targetMode)) then return end
 		local name, npcID = TargetNPC(true)
 		local reference = name and (npcID and string.format("{npc:%d:%s}", npcID, name) or name) or nil
 		if state.targetMode then
@@ -3361,11 +5154,12 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 		end
 		state.followTargetNPC = true
 		if state.hasNPC then state.npcReference = reference end
+		state.matchingNPCName = name
 		if state.objectPlaceholder == "OBJECT/NPC" then
 			state.objectValue = reference
 			if not keepFocus then frame.macroObjectInput:SetText("") end
 		end
-		frame.questTitle:SetText(name or "Description template")
+		frame.questTitle:SetText(name or (state.castSpellMacroOnly and "Macro template" or "Description template"))
 		frame.questTitle:SetHeight(frame.questTitle:GetStringHeight())
 		frame.macroStatus:SetText(name and ("Updated NPC: " .. name)
 			or "No readable NPC target; restored the template placeholder.")
@@ -3380,12 +5174,17 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 		local id = tonumber(frame.macroIDInput:GetText())
 		if not id or id < 1 or id % 1 ~= 0 then
 			frame.macroStatus:SetText("Enter a positive whole-number " .. state.idKind .. " ID.")
+			if state.castSpellSource then
+				state.spellID, state.spellName, state.spellIconFileID = nil, nil, nil
+				self:RefreshContributionDescriptionCopy(frame, true)
+			end
 			return
 		end
-		state.spellID, state.spellName = id, nil
+		state.spellID, state.spellName, state.spellIconFileID = id, nil, nil
 		if RQE.API.GetSpellPresentation then
-			local spellName = RQE.API.GetSpellPresentation(id)
+			local spellName, iconID = RQE.API.GetSpellPresentation(id)
 			if type(spellName) == "string" and spellName ~= "" then state.spellName = spellName end
+			if state.castSpellSource then state.spellIconFileID = iconID end
 		end
 		frame.macroStatus:SetText(state.spellName and ("Updated spell: " .. state.spellName)
 			or "Spell name unavailable; the ID was updated.")
@@ -3395,7 +5194,7 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 	-- Resets the description count and enables manual entry when the remaining-objective option is unchecked.
 	function RQE:UpdateContributionDescriptionQuantityMode(frame)
 		local state = frame and frame.descriptionState
-		if not state or not state.hasQuantity then return end
+		if not state or not state.hasQuantity or state.purchaseSource == "merchant" then return end
 		state.useObjectiveRemaining = frame.descriptionQuantityMode:GetChecked() == true
 		state.quantity = nil
 		frame.macroQuantityInput:SetText("")
@@ -3421,6 +5220,10 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 		local quantity = digits and tonumber(digits)
 		if not quantity or quantity < 1 then
 			frame.macroStatus:SetText("Enter a positive whole-number quantity.")
+			if state.purchaseSource then
+				state.quantity = nil
+				self:RefreshContributionDescriptionCopy(frame, keepQuantityFocus)
+			end
 			return
 		end
 		state.quantity = quantity
@@ -3516,8 +5319,173 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 		frame.objectPreviewFormatRow:SetAlpha(state.useObjectItem and 1 or 0.5)
 	end
 
-	-- The current target and zone are captured on opening; controls can refine the text.
-	function RQE:ShowContributionDescriptionCopy(template)
+	-- Changes a flyout preset or control mode while retaining the other authored fields.
+	function RQE:ChooseContributionDescriptionOption(frame, key, choice)
+		local state = frame and frame.descriptionState
+		if not state or not state.flyout then return end
+		if key == "loot" and state.lootPresets and state.lootPresets[choice] then
+			state.lootPreset = choice
+			state.text = StripContributionDescriptionMarker(state.lootPresets[choice].text)
+			state.npcPlaceholder = state.text:match("{npc:NPCID:([%u_]+)}")
+			state.quantityPlaceholder = DescriptionCountSlot(state.text)
+			state.hasQuantity = state.quantityPlaceholder ~= nil
+		elseif key == "count" and state.hasQuantity then
+			state.useObjectiveRemaining = choice == "remaining" and state.purchaseSource ~= "merchant"
+			if state.purchaseSource == "auction" then state.auctionObjectiveRemaining = state.useObjectiveRemaining end
+			if state.useObjectiveRemaining then frame.macroQuantityInput:ClearFocus() end
+		elseif key == "ground" and state.hasObjectItemOption then
+			local previousItem, previous3D = state.useObjectItem, state.use3DObject
+			state.useObjectItem = choice ~= "item"
+			state.use3DObject = choice == "object3d"
+			if state.useObjectItem and not self:UpdateContributionDescriptionObjectItem(frame, true) then
+				state.useObjectItem, state.use3DObject = previousItem, previous3D
+				LayoutDescriptionFlyout(frame)
+				return
+			end
+		elseif key == "purchase" and state.purchaseSource and (choice == "merchant" or choice == "auction") then
+			state.purchaseSource = choice
+			state.useObjectiveRemaining = choice == "auction" and state.auctionObjectiveRemaining
+			if state.useObjectiveRemaining then frame.macroQuantityInput:ClearFocus() end
+			if choice == "merchant" then self:UpdateContributionDescriptionNPC(frame, true) end
+		elseif key == "matchingMacro" and self:CanResolveContributionDescriptionMacro(state) then
+			state.showMatchingMacro = choice
+		elseif key == "castSpellSource" and state.castSpellSource then
+			state.castSpellSource = choice
+			if choice ~= "actionBar" then frame.descriptionFlyout.inputs.castSpellActionButton:ClearFocus() end
+		elseif key == "castSpellVerb" and state.castSpellSource == "player" then
+			state.castSpellVerb = choice
+		elseif key == "weakenShift" and (state.weakenAction == "item" or state.weakenAction == "spell") then
+			state.weakenRequireShift = choice
+		elseif key == "weaken" and state.canWeaken then
+			if state.weakenAction ~= choice then
+				local input = frame.macroIDInput
+				if state.idKind then state.weakenDrafts[state.weakenAction] = input:GetText() end
+				input:ClearFocus()
+				state.weakenAction = choice
+				state.idKind = choice ~= "interact" and choice or nil
+				-- Ignore pending item callbacks after leaving item mode, and resolve its draft again on return.
+				state.lookupSerial = (state.lookupSerial or 0) + 1
+				state.loading, state.requestStarted, state.needsItemName, state.itemLookupStatus = nil, nil, nil, nil
+				input:SetMaxLetters(choice == "item" and 255 or 12)
+				input:SetText(state.weakenDrafts[choice] or "")
+				if choice == "item" then UpdateContributionNamedItem(frame, false) end
+			end
+		elseif key == "extras" then
+			state.showExtras = choice
+			if not choice then
+				frame.descriptionFlyout.inputs.followUp:ClearFocus()
+				frame.descriptionFlyout.inputs.note:ClearFocus()
+				frame.descriptionFlyout.inputs.waypointTitle:ClearFocus()
+			end
+		else
+			return
+		end
+		frame.macroStatus:SetText("")
+		LayoutDescriptionFlyout(frame)
+		self:RefreshContributionDescriptionCopy(frame, true)
+	end
+
+	-- Resolves the follow-up item independently of the loot slot and rejects stale lookup responses.
+	local function UpdateDescriptionFollowUpItem(frame, state, value)
+		local id, suppliedName = RQE.API.ReadAuthoringItemID(value)
+		local serial = (state.followUpSerial or 0) + 1
+		state.followUpSerial, state.followUpItem = serial, nil
+		if value == "" then state.followUpStatus = nil
+		elseif not id then state.followUpStatus = "Enter a positive follow-up item ID."
+		else state.followUpStatus = "Loading follow-up item name..." end
+		frame.macroStatus:SetText(state.followUpStatus or "")
+		RQE:RefreshContributionDescriptionCopy(frame, true)
+		if not id then return end
+
+		-- Fills only the currently entered follow-up item when its name is available.
+		local function onName(resolvedID, name)
+			if frame.descriptionState ~= state or state.followUpSerial ~= serial or resolvedID ~= id
+				or not frame:IsShown() then return end
+			if type(name) == "string" and name:find("%S") and not name:find("[{}\r\n]") then
+				state.followUpItem = { id = id, name = name }
+				state.followUpStatus = nil
+			else
+				state.followUpStatus = "Follow-up name unavailable. Enter ID:Item Name."
+			end
+			frame.macroStatus:SetText(state.followUpStatus or "")
+			RQE:RefreshContributionDescriptionCopy(frame, true)
+		end
+		if suppliedName then
+			onName(id, suppliedName)
+		else
+			-- Debounces lookup while preserving the current input and loot selection.
+			After(0.25, function()
+				if frame.descriptionState == state and state.followUpSerial == serial and frame:IsShown() then
+					RequestContributionItemName(id, onName)
+				end
+			end)
+		end
+	end
+
+	-- Applies optional description details or matching macro gossip as the author types.
+	function RQE:UpdateContributionDescriptionDetail(frame, key, value)
+		local state = frame and frame.descriptionState
+		if not state or not state.flyout then return end
+		value = (value or ""):match("^%s*(.-)%s*$")
+		if key == "dialogue" and state.canSpeak then
+			state.dialogue = value:match('^"(.*)"$') or value
+		elseif key == "castSpellActionButton" and state.castSpellSource == "actionBar" then
+			local button = value:match("^%d+$") and tonumber(value)
+			state.castSpellActionButton = button and button >= 1 and button <= 12 and button or nil
+		elseif key == "matchingGossip" and state.canSpeak then
+			local options = RQE.FormatGossipOptions(value == "" and "0" or value)
+			if options then
+				state.matchingGossipOptions = options
+				state.matchingGossipError = nil
+			else
+				state.matchingGossipError = "Enter gossip options as comma-separated numbers."
+			end
+		elseif key == "followUp" and state.lootPresets then
+			return UpdateDescriptionFollowUpItem(frame, state, value)
+		elseif key == "note" then
+			state.note = value
+		elseif key == "waypointTitle" then
+			if value:find('["{}|%c]') then
+				frame.macroStatus:SetText("Waypoint titles cannot contain quotes, braces, pipes, or control characters.")
+				return
+			end
+			state.waypointTitle = value ~= "" and value or nil
+		elseif key == "health" and state.canWeaken then
+			local health = value:match("^%d+$") and tonumber(value)
+			if value ~= "" and (not health or health < 1 or health > 99) then
+				frame.macroStatus:SetText("Enter a whole-number health percentage from 1 to 99.")
+				return
+			end
+			state.health = health
+		else
+			return
+		end
+		frame.macroStatus:SetText("")
+		self:RefreshContributionDescriptionCopy(frame, true)
+	end
+
+	-- Captures the player position for a clickable waypoint cue or removes the current cue.
+	function RQE:SetContributionDescriptionWaypoint(frame, capture)
+		local state = frame and frame.descriptionState
+		if not state or not state.flyout then return end
+		if capture then
+			local mapID, x, y = self:GetCurrentPlayerMapPosition()
+			mapID, x, y = CoordinateCopyNumber(mapID), CoordinateCopyNumber(x), CoordinateCopyNumber(y)
+			if not mapID or mapID < 1 or mapID % 1 ~= 0 or not x or not y
+				or x < 0 or x > 1 or y < 0 or y > 1 then
+				frame.macroStatus:SetText("Unable to read the current map position.")
+				return
+			end
+			state.waypoint = { mapID = mapID, x = x * 100, y = y * 100 }
+		else
+			state.waypoint = nil
+		end
+		frame.macroStatus:SetText(capture and "Captured the current position." or "Removed the waypoint.")
+		self:RefreshContributionDescriptionCopy(frame)
+	end
+
+	-- Opens description authoring or its spell macro controls with the current target and zone.
+	function RQE:ShowContributionDescriptionCopy(template, macroOnly)
 		if not ContributionLoaded() then return end
 		if type(template) ~= "table" or type(template.text) ~= "string" then return end
 		local name, npcID = TargetNPC(true)
@@ -3531,11 +5499,12 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 		if hasNearbyObject then
 			objectPlaceholder = NearbyObjectPlaceholder(template.text)
 		end
-		local quantityPlaceholder = template.text:match("|cFFffcc33{objectiveRemaining}|r")
-			or template.text:match("|cFFffcc33##|r") or template.text:match("|cFFffcc33%d+|r")
-			or template.text:match("##")
+		local quantityPlaceholder = DescriptionCountSlot(template.text)
 		local state = {
-			text = template.text, location = PlayerZoneText() or "SUBZONE, ZONE",
+			flyout = true,
+			descriptionTemplateName = template.name,
+			matchingNPCName = name, matchingRecipes = {},
+			text = StripContributionDescriptionMarker(template.text), location = PlayerZoneText() or "SUBZONE, ZONE",
 			npcReference = hasNPC and npcReference or nil,
 			npcPlaceholder = npcPlaceholder,
 			nearBodyItemLabel = name and "ITEMNAME" or "ITEM",
@@ -3546,12 +5515,44 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 				or template.text:find("{item:%d+:[^}]+}") and "item" or nil,
 			hasQuantity = quantityPlaceholder ~= nil, quantityPlaceholder = quantityPlaceholder,
 			useObjectiveRemaining = true,
+			omitSingleCount = descriptionOmitSingleCount[template.name],
 			hasNearbyObject = hasNearbyObject, hasObject = objectPlaceholder ~= nil and not hasNearbyObject,
 			objectPlaceholder = objectPlaceholder,
 			objectValue = objectPlaceholder == "OBJECT/NPC" and npcReference or nil,
 			hasObjectItemOption = hasObjectItemOption, use3DObject = hasNearbyObject or hasObjectItemOption,
 			useObjectItem = false,
 		}
+		local templates = RQE_Contribution and RQE_Contribution.GetStepEditorMacroTemplates
+			and RQE_Contribution.GetStepEditorMacroTemplates() or {}
+		for _, recipe in ipairs(templates) do
+			state.matchingRecipes[recipe.name] = recipe
+		end
+		state.canSpeak = template.name == "Speak with NPC"
+		if template.name == "Cast Spell on Object/NPC" then
+			state.castSpellSource, state.castSpellVerb = "extra", "cast"
+			state.castSpellMacroOnly = macroOnly == true
+			state.showMatchingMacro = state.castSpellMacroOnly
+		end
+		if state.canSpeak then
+			state.text = RemoveDescriptionDialoguePlaceholder(state.text)
+			state.matchingGossipOptions = "0"
+		end
+		state.canWeaken = template.name == "Weaken NPC"
+		if state.canWeaken then
+			state.weakenAction = defaultWeakenAction
+			state.hasQuantity, state.quantityPlaceholder = true, weakenCountSlot
+			state.weakenDrafts = {}
+		end
+		state.nearBody = template.name == "Kill Mob +Use Item near body"
+		if template.name == "Purchase Item from Merchant/Auction House" then
+			state.purchaseSource = "merchant"
+			state.useObjectiveRemaining, state.auctionObjectiveRemaining = false, true
+			state.auctionText = state.text:gsub(" from .*$", "", 1) .. " from the Auction House."
+		end
+		if template.lootPresets then
+			state.lootPresets = template.lootPresets
+			state.lootPreset = template.lootPreset
+		end
 		local targetDefault = descriptionTargetDefaults[template.name]
 		if targetDefault then
 			state.targetMode, state.targetNPCDefault = "npc", targetDefault
@@ -3564,8 +5565,10 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 			state.hasNPCButton, state.npcButtonLabel = true, "Target NPC"
 			state.npcPlaceholder, state.hasObject, state.objectPlaceholder = nil, false, nil
 		end
-		return self:ShowCopyableReferenceText(template.name, name or "Description template",
-			RenderContributionDescription(state), { descriptionState = state })
+		local value, body = RenderContributionDescription(state)
+		local title = state.castSpellMacroOnly and "Macro template" or "Description template"
+		return self:ShowCopyableReferenceText(template.name, name or title,
+			value, { descriptionState = state, descriptionBody = body })
 	end
 
 	-- Opens a fresh quantity snippet with the objective-remaining token selected by default.
@@ -3586,12 +5589,21 @@ Shared quest selection, styled filter and context menus, and copyable quest-refe
 
 	-- Follows target changes only for visible single-NPC choices, preserving multi-NPC button assignments.
 	function RQE:RefreshContributionTargetCopy()
+		local lookup = self.QuestEntityLocationFrame
+		if lookup and lookup:IsShown() and lookup.kind == "npcs" then lookup:Lookup("npcs", true) end
+		local combined = self.CombinedContributionCopyFrame
+		if combined and combined:IsShown() and combined.pickupControls.mode == "npc" then
+			combined.pickupControls:Refresh()
+		end
 		local frame = self.QuestReferenceLinkFrame
 		if not frame or not frame:IsShown() then return end
-		if frame.targetNPCMode then
+		if frame.pickupControls and frame.pickupControls:IsShown() and frame.pickupControls.mode == "npc" then
+			frame.pickupControls:Refresh()
+		elseif frame.targetNPCMode then
 			self:UpdateTargetNPCCopy(frame, true)
 		elseif frame.descriptionState and frame.descriptionState.hasNPCButton
-			and (not frame.descriptionState.targetMode or frame.descriptionState.targetMode == "npc")
+			and frame.descriptionState.purchaseSource ~= "auction"
+			and (not frame.descriptionState.targetMode or IsDescriptionNPCMode(frame.descriptionState.targetMode))
 			and frame.descriptionState.followTargetNPC ~= false then
 			self:UpdateContributionDescriptionNPC(frame, true)
 		elseif frame.macroState and frame.macroState.primary and not frame.macroState.dualNPC then
