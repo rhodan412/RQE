@@ -542,6 +542,17 @@ Waypoint coordinate utilities, hotspot selection, ordered routes, and distance t
 		-- Remove previous TomTom waypoint (if any)
 		-- Previous Blizzard call changed 2026.09.25: local _, isTomTomLoaded = C_AddOns.IsAddOnLoaded("TomTom")
 		local _, isTomTomLoaded = RQE.API.Client.C_AddOns.IsAddOnLoaded("TomTom")
+		local hybrid = RQE.CanRunHybridNavigation and RQE:CanRunHybridNavigation()
+		local previous = RQE._lastWP
+		-- Hybrid upkeep may resolve the same portal repeatedly. Keep its live pin instead of clearing it first.
+		if hybrid and not options and not RQE._settingManualFlightMasterWaypoint
+			and isTomTomLoaded and RQE.db.profile.enableTomTomCompatibility
+			and TomTom and TomTom.WaypointExists and RQE._currentTomTomUID
+			and previous and previous.mapID == mapID and previous.title == title
+			and math.abs(previous.x - xNorm) < 1e-4 and math.abs(previous.y - yNorm) < 1e-4
+			and TomTom:WaypointExists(mapID, xNorm, yNorm, title) then
+			return RQE._currentTomTomUID, false
+		end
 		if isTomTomLoaded and RQE.db.profile.enableTomTomCompatibility then
 			if RQE._currentTomTomUID and TomTom and TomTom.RemoveWaypoint then
 				TomTom:RemoveWaypoint(RQE._currentTomTomUID)
@@ -608,6 +619,9 @@ Waypoint coordinate utilities, hotspot selection, ordered routes, and distance t
 					or BlizzardPinMatches({ mapID = mapID, x = xNorm, y = yNorm })
 			end
 		end
+		if hybrid and uid then
+			RQE._lastWP = { mapID = mapID, x = xNorm, y = yNorm, title = title }
+		end
 		return uid, usedBlizzardPin
 	end
 
@@ -668,34 +682,43 @@ Waypoint coordinate utilities, hotspot selection, ordered routes, and distance t
 			and RQE.WPUtil.GetSameMapHotspot(questID, stepIndex, playerMapID)
 		local sameMapHotspot = localHotspotMap and localHotspotMap == mapID
 			and mapID == playerMapID
+		local hybrid = self.CanRunHybridNavigation and self:CanRunHybridNavigation()
+		local ttl
+		if hybrid then
+			RQE._currentHotspotIdx = idx
+			ttl = RQE:GetWaypointTitle(questID, mapID, xNorm, yNorm)
+		end
 
 		-- Don’t touch the waypoint if we’re still targeting the same hotspot
-		if RQE._currentHotspotIdx == idx and RQE._lastWP and
+		if (RQE._currentHotspotIdx == idx or hybrid) and RQE._lastWP and
 		   RQE._lastWP.mapID == mapID and
 		   math.abs(RQE._lastWP.x - xNorm) < 1e-4 and
 		   math.abs(RQE._lastWP.y - yNorm) < 1e-4 then
-			if not sameMapHotspot then
+			-- Hybrid must verify all coordinate formats after arrival can remove a provider's pin.
+			if not sameMapHotspot and not hybrid then
 				return true
-			elseif TomTom and TomTom.AddWaypoint then
-				if (TomTom.WaypointExists
-					and TomTom:WaypointExists(mapID, xNorm, yNorm, RQE._lastWP.title))
-					or (not TomTom.WaypointExists and self._currentTomTomUID) then
+			elseif not hybrid or RQE._lastWP.title == ttl then
+				if TomTom and TomTom.AddWaypoint then
+					if (TomTom.WaypointExists
+						and TomTom:WaypointExists(mapID, xNorm, yNorm, RQE._lastWP.title))
+						or (not TomTom.WaypointExists and self._currentTomTomUID) then
+						return true
+					end
+				elseif Nx and Nx.WaypointAdd then
+					return true
+				elseif BlizzardPinMatches({ mapID = mapID, x = xNorm, y = yNorm }) then
 					return true
 				end
-			elseif Nx and Nx.WaypointAdd then
-				return true
-			elseif BlizzardPinMatches({ mapID = mapID, x = xNorm, y = yNorm }) then
-				return true
 			end
 			-- The low-level creator also skips cached duplicate coordinates. Forget
-			-- this vanished point so it can actually reinstall the same hotspot.
+			-- a vanished point or changed Hybrid label so the creator can reinstall it.
 			RQE._lastWP = nil
 			if TomTom and TomTom.AddWaypoint then self._currentTomTomUID = nil end
 		end
 
 		-- Switch: replace the live waypoint
 		RQE._currentHotspotIdx = idx
-		local ttl = RQE:GetWaypointTitle(RQE.API.GetSuperTrackedQuestID(), mapID, xNorm, yNorm)
+		ttl = ttl or RQE:GetWaypointTitle(RQE.API.GetSuperTrackedQuestID(), mapID, xNorm, yNorm)
 		local created = RQE:CreateWaypoint(xNorm, yNorm, mapID, ttl)
 		if created then
 			if TomTom and TomTom.AddWaypoint then self._currentTomTomUID = created end
@@ -1037,6 +1060,7 @@ Waypoint coordinate utilities, hotspot selection, ordered routes, and distance t
 		local norm = RQE.WPUtil.NormalizeCoordinates(step)
 		if not norm or not norm.hotspots or #norm.hotspots == 0 then return nil end
 		local st = _stateFor(questID, stepIndex)
+		local hybrid = RQE.CanRunHybridNavigation and RQE:CanRunHybridNavigation()
 
 		-- Filter out completed-objective hotspots if oI is present
 		norm.hotspots = FilterEligibleHotspots(questID, norm.hotspots)
@@ -1089,7 +1113,8 @@ Waypoint coordinate utilities, hotspot selection, ordered routes, and distance t
 		end
 		if throttled and not movedFar and st.currentIdx then
 			local c = norm.hotspots[st.currentIdx]
-			return c.mapID, c.x, c.y, st.currentIdx
+			-- Preserve the selected continent's identity during repeated Hybrid upkeep.
+			return c.mapID or (hybrid and c.continentID or nil), c.x, c.y, st.currentIdx
 		end
 
 		-- Update visited bands based on proximity to current target
@@ -1307,7 +1332,7 @@ Waypoint coordinate utilities, hotspot selection, ordered routes, and distance t
 			-- store wayText into state so EnsureWaypointForSupertracked can pick it up
 			st._lastWayText = c.wayText
 
-			return c.mapID, c.x, c.y, chosenIdx
+			return c.mapID or (hybrid and c.continentID or nil), c.x, c.y, chosenIdx
 		end
 
 		return nil
