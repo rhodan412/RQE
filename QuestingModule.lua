@@ -4642,6 +4642,9 @@ Retail quest tracker construction, sorting, search, rendering, and interaction
 		bonusQuestObjectives:SetText(objectivesText)
 
 		bonusQuestObjectives:SetPoint("TOPLEFT", bonusQuestLabel, "BOTTOMLEFT", 0, -5)
+		if RQE.QuestGuidance then
+			RQE.QuestGuidance.Attach(bonusQuestButton, questID, bonusQuestObjectives)
+		end
 		local bonusObjectiveLastElement = RQE.ApplyTrackerObjectiveDisplay(
 			bonusQuestButton, questID, bonusQuestObjectives, parentFrame, objectivesText)
 
@@ -4658,10 +4661,12 @@ Retail quest tracker construction, sorting, search, rendering, and interaction
 			GameTooltip:SetPoint("BOTTOMLEFT", self, "TOPLEFT")
 			GameTooltip:SetText(questTitle)
 			RQE.API.AddFrameQuestTooltipWarbandStatus(GameTooltip, questID)
+			local covered = RQE.QuestHelpTooltip and
+				RQE.QuestHelpTooltip.Add(GameTooltip, questID)
 
 			GameTooltip:AddLine(" ")
 
-			if objectivesText and objectivesText ~= "" then
+			if not covered and objectivesText and objectivesText ~= "" then
 				GameTooltip:AddLine("Objectives:")
 				GameTooltip:AddLine(objectivesText, 1, 1, 1, true)
 				GameTooltip:AddLine(" ")
@@ -4670,7 +4675,8 @@ Retail quest tracker construction, sorting, search, rendering, and interaction
 			RQE:QuestRewardsTooltip(GameTooltip, questID, true)
 
 			GameTooltip:AddLine(" ")
-			GameTooltip:AddDoubleLine(" ", "Quest ID: " .. questID, 1, 1, 1, 0.49, 1, 0.82)
+			local coverage = RQE.QuestGuidance and RQE.QuestGuidance.TooltipText(questID)
+			GameTooltip:AddDoubleLine(coverage or " ", "Quest ID: " .. questID, 1, 1, 1, 0.49, 1, 0.82)
 			GameTooltip:Show()
 			RQE.UI:ApplyTooltipBackground("questName")
 		end)
@@ -6489,6 +6495,9 @@ Retail quest tracker construction, sorting, search, rendering, and interaction
 					else
 						QuestObjectivesOrDescription:SetPoint("TOPLEFT", QuestDistanceInfo, "BOTTOMLEFT", 0, -3)
 					end
+					if RQE.QuestGuidance then
+						RQE.QuestGuidance.Attach(QuestLogIndexButton, questID, QuestObjectivesOrDescription, isSuperTracked)
+					end
 					QuestObjectivesOrDescription:SetFont("Fonts\\FRIZQT__.TTF", 11, "OUTLINE")
 					QuestObjectivesOrDescription:SetJustifyH("LEFT")
 					QuestObjectivesOrDescription:SetJustifyV("TOP")
@@ -6552,6 +6561,8 @@ Retail quest tracker construction, sorting, search, rendering, and interaction
 						GameTooltip:SetPoint("BOTTOMLEFT", self, "TOPLEFT")
 						GameTooltip:SetText(info.title)
 						RQE.API.AddFrameQuestTooltipWarbandStatus(GameTooltip, questID)
+						local covered = RQE.QuestHelpTooltip and
+							RQE.QuestHelpTooltip.Add(GameTooltip, questID, QuestLogIndexButton.rqeTrackerDistanceStepIndex or questData.stepIndex)
 
 						GameTooltip:AddLine(" ")
 
@@ -6582,7 +6593,7 @@ Retail quest tracker construction, sorting, search, rendering, and interaction
 						end
 
 						-- Add objectives
-						if objectivesText and objectivesText ~= "" then
+						if not covered and objectivesText and objectivesText ~= "" then
 							GameTooltip:AddLine("Objectives:")
 
 							local colorizedObjectives = colorizeObjectives(questID)
@@ -6634,7 +6645,8 @@ Retail quest tracker construction, sorting, search, rendering, and interaction
 						end
 
 						GameTooltip:AddLine(" ")
-						GameTooltip:AddDoubleLine(" ", "Quest ID: " .. questID, 1, 1, 1, 0.49, 1, 0.82) -- Aquamarine
+						local coverage = RQE.QuestGuidance and RQE.QuestGuidance.TooltipText(questID)
+						GameTooltip:AddDoubleLine(coverage or " ", "Quest ID: " .. questID, 1, 1, 1, 0.49, 1, 0.82)
 						GameTooltip:Show()
 						RQE.UI:ApplyTooltipBackground("questName")
 					end)
@@ -6647,6 +6659,8 @@ Retail quest tracker construction, sorting, search, rendering, and interaction
 						GameTooltip:SetPoint("BOTTOMLEFT", self, "TOPLEFT")
 						GameTooltip:SetText(info.title)
 						RQE.API.AddFrameQuestTooltipWarbandStatus(GameTooltip, questID)
+						local covered = RQE.QuestHelpTooltip and
+							RQE.QuestHelpTooltip.Add(GameTooltip, questID, QuestLogIndexButton.rqeTrackerDistanceStepIndex or questData.stepIndex)
 
 						GameTooltip:AddLine(" ")
 
@@ -6677,7 +6691,7 @@ Retail quest tracker construction, sorting, search, rendering, and interaction
 						end
 
 						-- Add objectives
-						if objectivesText and objectivesText ~= "" then
+						if not covered and objectivesText and objectivesText ~= "" then
 							GameTooltip:AddLine("Objectives:")
 
 							local colorizedObjectives = colorizeObjectives(questID)
@@ -6730,7 +6744,8 @@ Retail quest tracker construction, sorting, search, rendering, and interaction
 						end
 
 						GameTooltip:AddLine(" ")
-						GameTooltip:AddDoubleLine(" ", "Quest ID: " .. questID, 1, 1, 1, 0.49, 1, 0.82) -- Aquamarine
+						local coverage = RQE.QuestGuidance and RQE.QuestGuidance.TooltipText(questID)
+						GameTooltip:AddDoubleLine(coverage or " ", "Quest ID: " .. questID, 1, 1, 1, 0.49, 1, 0.82)
 						GameTooltip:Show()
 						RQE.UI:ApplyTooltipBackground("questName")
 					end)
@@ -7504,7 +7519,11 @@ Retail quest tracker construction, sorting, search, rendering, and interaction
 				end)
 
 				-- Set position of the WQuestObjectives based on TimeLeft
+				WQuestObjectives:ClearAllPoints()
 				WQuestObjectives:SetPoint("TOPLEFT", WQuestDistance, "BOTTOMLEFT", 0, -5)
+				if RQE.QuestGuidance then
+					RQE.QuestGuidance.Attach(WQuestLogIndexButton, questID, WQuestObjectives, isSuperTracked)
+				end
 				local preserved = preservedCombatObjectives[questID]
 				local worldObjectiveLastElement
 				if preserved then
@@ -7571,6 +7590,8 @@ Retail quest tracker construction, sorting, search, rendering, and interaction
 					-- Add the quest title
 					GameTooltip:AddLine(questTitle)
 					RQE.API.AddFrameQuestTooltipWarbandStatus(GameTooltip, questID)
+					local covered = RQE.QuestHelpTooltip and
+						RQE.QuestHelpTooltip.Add(GameTooltip, questID)
 					GameTooltip:AddLine(" ")  -- Blank line
 
 					-- Add description
@@ -7586,7 +7607,7 @@ Retail quest tracker construction, sorting, search, rendering, and interaction
 
 					-- Add objectives
 					-- Previous Blizzard call changed 2026.09.25: local objectivesText = GetQuestLogQuestText(C_QuestLog.GetLogIndexForQuestID(questID))
-					local objectivesText = RQE.API.Client.GetQuestLogQuestText(RQE.API.Client.C_QuestLog.GetLogIndexForQuestID(questID))
+					local objectivesText = not covered and questLogIndex and RQE.API.Client.GetQuestLogQuestText(questLogIndex)
 					if objectivesText and objectivesText ~= "" then
 						GameTooltip:AddLine("Objectives:")
 
@@ -7650,7 +7671,8 @@ Retail quest tracker construction, sorting, search, rendering, and interaction
 					end
 
 					-- Add the quest ID
-					GameTooltip:AddDoubleLine(" ", "Quest ID: " .. questID, 1, 1, 1, 0.49, 1, 0.82)  -- Aquamarine color
+					local coverage = RQE.QuestGuidance and RQE.QuestGuidance.TooltipText(questID)
+					GameTooltip:AddDoubleLine(coverage or " ", "Quest ID: " .. questID, 1, 1, 1, 0.49, 1, 0.82)
 
 					GameTooltip:Show()
 					RQE.UI:ApplyTooltipBackground("questName")
@@ -7873,6 +7895,9 @@ Retail quest tracker construction, sorting, search, rendering, and interaction
 			objectives:SetJustifyH("LEFT")
 			objectives:SetWordWrap(true)
 			objectives:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -5)
+			if RQE.QuestGuidance then
+				RQE.QuestGuidance.Attach(button, questID, objectives)
+			end
 			local taskObjectivesText = RQE.colorizeObjectives(questID) or ""
 			objectives:SetText(taskObjectivesText)
 			local taskObjectiveLastElement = RQE.ApplyTrackerObjectiveDisplay(
