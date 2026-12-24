@@ -1433,6 +1433,9 @@ TBC quest helper frame construction, interaction, persistence, and focused-step 
 		-- GameTooltip:SetText(questTitle)
 		GameTooltip:SetText(RQE:GetQuestTooltipTitle(questID, questTitle))
 		RQE.API.AddFrameQuestTooltipWarbandStatus(GameTooltip, questID)
+		local objectivesInfo = RQE.API.GetQuestObjectives(questID)
+		local covered = RQE.QuestHelpTooltip and
+			RQE.QuestHelpTooltip.Add(GameTooltip, questID, nil, questData, objectivesInfo)
 
 		GameTooltip:AddLine(" ")
 
@@ -1461,21 +1464,13 @@ TBC quest helper frame construction, interaction, persistence, and focused-step 
 		GameTooltip:AddLine(" ")
 
 		-- Add objectives
-		local objectivesInfo = RQE.API.GetQuestObjectives(questID)	--C_QuestLog.GetQuestObjectives(questID)
-		if objectivesInfo and #objectivesInfo > 0 then
+		if not covered and objectivesInfo and #objectivesInfo > 0 then
 			GameTooltip:AddLine("Objectives:")
-
-			-- Concatenate objectives into a string and colorize
-			local objectivesText = ""
-			for _, objective in ipairs(objectivesInfo) do
-				objectivesText = objectivesText .. objective.text .. "\n"
-			end
-
 			local colorizedObjectives = RQE.colorizeObjectives(questID)
 			--local colorizedObjectives = colorizeObjectives(questID)
 			GameTooltip:AddLine(colorizedObjectives, 1, 1, 1, true)  -- true for wrap
 			GameTooltip:AddLine(" ")
-		else
+		elseif not covered then
 			-- Searched quest (or API has no objectives): use DB fallback
 			if questData and questData.objectivesQuestText and questData.objectivesQuestText[1] then
 				GameTooltip:AddLine("Objectives:")
@@ -1517,7 +1512,8 @@ TBC quest helper frame construction, interaction, persistence, and focused-step 
 		end
 
 		GameTooltip:AddLine(" ")
-		GameTooltip:AddDoubleLine(" ", "Quest ID: " .. questID, 1, 1, 1, 0.49, 1, 0.82) -- Aquamarine
+		local coverage = RQE.QuestGuidance and RQE.QuestGuidance.TooltipText(questID, questData)
+		GameTooltip:AddDoubleLine(coverage or " ", "Quest ID: " .. questID, 1, 1, 1, 0.49, 1, 0.82)
 		GameTooltip:Show()
 		RQE.UI:ApplyTooltipBackground(tooltipKind)
 	end
