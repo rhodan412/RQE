@@ -79,6 +79,7 @@ Retail event dispatch, quest-state callbacks, and frame coordination
 		"CLIENT_SCENE_CLOSED",
 		"CLIENT_SCENE_OPENED",
 		"CONTENT_TRACKING_UPDATE",
+		"CRAFTINGORDERS_CAN_REQUEST",
 		"CURRENCY_DISPLAY_UPDATE",
 		"CRITERIA_EARNED",
 		"ENCOUNTER_END",
@@ -554,6 +555,7 @@ Retail event dispatch, quest-state callbacks, and frame coordination
 			CLIENT_SCENE_CLOSED = RQE.HandleClientSceneClosed,
 			CLIENT_SCENE_OPENED = RQE.HandleClientSceneOpened,  -- MAY NEED TO COMMENT OUT AGAIN
 			CONTENT_TRACKING_UPDATE = RQE.handleContentUpdate,
+			CRAFTINGORDERS_CAN_REQUEST = RQE.handleCraftingOrdersCanRequest,
 			CURRENCY_DISPLAY_UPDATE = RQE.handleRecipeMaterialUpdate,
 			CRITERIA_EARNED = RQE.handleCriteriaEarned,
 			ENCOUNTER_END = RQE.handleBossKill,
@@ -5165,6 +5167,12 @@ Retail event dispatch, quest-state callbacks, and frame coordination
 		if event ~= "BANKFRAME_CLOSED" then
 			RQE.handleRecipeMaterialUpdate(frame, event, ...)
 		end
+	end
+
+	-- Function that handles when able to request another crafting order (after pressing 'Complete'?)
+	function RQE.handleCraftingOrdersCanRequest()
+		UpdateFrame()
+		UpdateRQEQuestFrame()
 	end
 
 	-- Refresh reagent names and material counts after currency, item, or bank updates.
