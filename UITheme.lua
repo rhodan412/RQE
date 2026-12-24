@@ -67,6 +67,7 @@ Theme registry, native-state restoration, control styling, and live UI theme app
 				buttonWide = ROOT .. "Buttons\\AzureGold_Wide.tga",
 				icons = ROOT .. "Icons\\",
 				iconPrefix = "AzureGold_",
+				previousQuestIcon = ROOT .. "Icons\\AzureGold_PreviousQuest.tga",
 			},
 		},
 		RoundTable = {
@@ -102,6 +103,7 @@ Theme registry, native-state restoration, control styling, and live UI theme app
 				buttonWide = ROOT .. "Buttons\\RoundTable_Wide.tga",
 				icons = ROOT .. "Icons\\",
 				iconPrefix = "RoundTable_",
+				previousQuestIcon = ROOT .. "Icons\\RoundTable_PreviousQuest.tga",
 			},
 		},
 		AstralCartographer = {
@@ -136,6 +138,7 @@ Theme registry, native-state restoration, control styling, and live UI theme app
 				buttonWide = ROOT .. "Buttons\\AstralCartographer_Wide.tga",
 				icons = ROOT .. "Icons\\",
 				iconPrefix = "AstralCartographer_",
+				previousQuestIcon = ROOT .. "Icons\\AstralCartographer_PreviousQuest.tga",
 		},
 		},
 		ScarletCrusade = {
@@ -171,6 +174,8 @@ Theme registry, native-state restoration, control styling, and live UI theme app
 				buttonWide = ROOT .. "Buttons\\ScarletCrusade_Wide.tga",
 				icons = ROOT .. "Icons\\",
 				iconPrefix = "RoundTable_",
+				-- Scarlet Crusade shares Round Table artwork until RQE_Themes supplies its own.
+				previousQuestIcon = ROOT .. "Icons\\RoundTable_PreviousQuest.tga",
 			},
 		},
 	}
@@ -216,6 +221,10 @@ Theme registry, native-state restoration, control styling, and live UI theme app
 
 	-- Resolves themed icons, with a bundled cogwheel fallback for themes without Settings artwork.
 	function UI:GetIconTexture(iconName, themeKey)
+		if iconName == "PreviousQuest" then
+			local theme = self.Themes[themeKey or self.ActiveTheme]
+			return (theme and theme.textures and theme.textures.previousQuestIcon) or ROOT .. "Icons\\PreviousQuest.tga"
+		end
 		local theme = themeKey and self.Themes[themeKey]
 		local textures = (theme and theme.textures) or self.Textures
 		if iconName == "Settings" then
@@ -1845,7 +1854,7 @@ Theme registry, native-state restoration, control styling, and live UI theme app
 	local BUTTON_BORDER_TARGET_KEYS = {
 		-- Quest Helper header controls.
 		"ClearButton", "RWButton", "SearchButton", "RQEContributionButton",
-		"ContributionWaypointButton", "PrevStepButton", "NextStepButton",
+		"ShoppingListButton", "PrevStepButton", "NextStepButton",
 		"HeaderWaypointBackButton", "HeaderWaypointForwardButton", "CloseButton",
 		-- Quest Tracker header controls.
 		"CQButton", "SCButton", "HQButton", "ZQButton", "QTQuestFilterButton",
@@ -1952,8 +1961,7 @@ Theme registry, native-state restoration, control styling, and live UI theme app
 			or iconName == "PreviousStep" or iconName == "NextStep" then
 			offsetY = offsetY + 2
 		end
-		-- The W control shares WaypointTarget art with the header shortcut, but
-		-- only its glyph needs a rightward correction with the heraldic icons.
+		-- The W control needs a rightward glyph correction with the heraldic icons.
 		if button == RQE.UnknownQuestButton then
 			local theme = self.Themes[self.ActiveTheme]
 			offsetX = offsetX + (theme and theme.focusWaypointOffsetX or 0)
@@ -1975,7 +1983,9 @@ Theme registry, native-state restoration, control styling, and live UI theme app
 		button.RQEThemeIcon:SetSize(iconSize, iconSize)
 		button.RQEThemeIcon:SetPoint("CENTER", button, "CENTER", offsetX, offsetY)
 		button.RQEThemeIcon:SetTexture(self:GetIconTexture(iconName))
-		local iconCrop = trackerInset and ASTRAL_TRACKER_ICON_CROP[iconName]
+		-- A control can frame its own icon without changing other uses of the same texture.
+		local iconCrop = options.iconCrops and options.iconCrops[self.Textures.iconPrefix]
+			or trackerInset and ASTRAL_TRACKER_ICON_CROP[iconName]
 		if iconCrop then
 			button.RQEThemeIcon:SetTexCoord(iconCrop[1] / 64, iconCrop[3] / 64,
 				iconCrop[2] / 64, iconCrop[4] / 64)
@@ -2053,22 +2063,24 @@ Theme registry, native-state restoration, control styling, and live UI theme app
 	-- #4c. Search Box Styling
 	-------------------------------------------------------
 
-	-- Replaces native search-box artwork with the active theme's sliced border and accents.
-	function UI:_ApplySearchBox(editBox)
+	-- Draws the search-box border and accents using the supplied or active theme.
+	function UI:_ApplySearchBox(editBox, theme)
 		if not editBox then return end
+		local colors = theme and theme.colors or self.Colors
+		local textures = theme and theme.textures or self.Textures
 		stripNineSlice(editBox)
 		if editBox.CreateTexture then
 			if not editBox.RQEThemeSearchBackground then
 				editBox.RQEThemeSearchBackground = editBox:CreateTexture(nil, "BACKGROUND", nil, -2)
 			end
-			editBox.RQEThemeSearchBackground:SetColorTexture(self.Colors.charcoal[1], self.Colors.charcoal[2], self.Colors.charcoal[3], 0.94)
+			editBox.RQEThemeSearchBackground:SetColorTexture(colors.charcoal[1], colors.charcoal[2], colors.charcoal[3], 0.94)
 			editBox.RQEThemeSearchBackground:SetAllPoints(editBox)
 			editBox.RQEThemeSearchBackground:Show()
 
 			-- Creates or reuses one sliced texture used by the themed search-box border.
 			local function searchPiece(key)
 				if not editBox[key] then editBox[key] = editBox:CreateTexture(nil, "ARTWORK", nil, 2) end
-				editBox[key]:SetTexture(self.Textures.buttonNormal)
+				editBox[key]:SetTexture(textures.buttonNormal)
 				editBox[key]:Show()
 				return editBox[key]
 			end
@@ -2098,7 +2110,7 @@ Theme registry, native-state restoration, control styling, and live UI theme app
 			-- A restrained inner gold line ties fields to the other controls without
 			-- returning to the plain blue rectangle this replaces.
 			local gold = ensureColorLine(editBox, "RQEThemeSearchGold", {
-				self.Colors.gold[1], self.Colors.gold[2], self.Colors.gold[3], 0.72,
+				colors.gold[1], colors.gold[2], colors.gold[3], 0.72,
 			})
 			gold:ClearAllPoints(); gold:SetPoint("BOTTOMLEFT", corner, 2); gold:SetPoint("BOTTOMRIGHT", -corner, 2); gold:SetHeight(1)
 			for _, key in ipairs({ "RQEThemeSearchTop", "RQEThemeSearchBottom", "RQEThemeSearchLeft", "RQEThemeSearchRight" }) do
@@ -2107,7 +2119,7 @@ Theme registry, native-state restoration, control styling, and live UI theme app
 		end
 		if editBox.SetBackdrop then
 			editBox:SetBackdrop({ bgFile = WHITE, edgeFile = nil, insets = { left = 3, right = 3, top = 3, bottom = 3 } })
-			editBox:SetBackdropColor(self.Colors.charcoal[1], self.Colors.charcoal[2], self.Colors.charcoal[3], 0.94)
+			editBox:SetBackdropColor(colors.charcoal[1], colors.charcoal[2], colors.charcoal[3], 0.94)
 		end
 	end
 
@@ -2116,6 +2128,11 @@ Theme registry, native-state restoration, control styling, and live UI theme app
 		captureNative(editBox)
 		remember(self.Registry.searchBoxes, editBox)
 		if self:IsEnabled() then self:_ApplySearchBox(editBox) end
+	end
+
+	-- Keeps the macro preview copy frame in Azure & Gold across tracker theme changes.
+	function UI:StyleMacroPreviewCopyFrame(frame)
+		self:_ApplySearchBox(frame, self.Themes.AzureGold)
 	end
 
 	-------------------------------------------------------
