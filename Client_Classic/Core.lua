@@ -14021,7 +14021,7 @@ Classic addon lifecycle, quest-state orchestration, frame coordination, and shar
 	-- #16s. Zone Change, Completion & Dependency Checks
 	-------------------------------------------------------
 
-	-- Function will check the player's current map ID against the expected map ID(s) stored in the check and failedcheck fields in the RQEDatabase (Array/Checks or Check compatible)
+	-- Check whether the player is on a listed map or in a listed subzone, zone, or real zone.
 	function RQE:CheckDBZoneChange(questID, stepIndex, check, neededAmt)
 		if RQE.db.profile.debugLevel == "INFO+" then
 			print("~~ Running RQE:CheckDBZoneChange ~~")
@@ -14058,9 +14058,6 @@ Classic addon lifecycle, quest-state orchestration, frame coordination, and shar
 			print("Current RealZone:", currentRealZone)
 		end
 
-		-- Determine if `check` contains strings (subzones) or numerals (map IDs)
-		local isSubZoneCheck = type(check[1]) == "string" and not tonumber(check[1])
-
 		local questData = self.getQuestData(questID)
 		if RQE.db.profile.debugLevel == "INFO+" then
 			print("Valid quest data found for questID:", questID)
@@ -14079,58 +14076,29 @@ Classic addon lifecycle, quest-state orchestration, frame coordination, and shar
 			return false -- Exit early if no step data is found
 		end
 
-		-- Handle subzone checks (string-based)
-		if isSubZoneCheck then
-			if RQE.db.profile.debugLevel == "INFO+" then
-				print("Evaluating subzone check. Required SubZones:", table.concat(check, ", "))
-			end
-
-			for _, subZone in ipairs(check) do
-				local expectedZoneLower = NormalizeZoneName(subZone)
-
-				if currentSubZoneLower == expectedZoneLower
-					or currentZoneLower == expectedZoneLower
-					or currentRealZoneLower == expectedZoneLower then
-
-					if RQE.db.profile.debugLevel == "INFO+" then
-						print("Player is in the required zone:", subZone)
-					end
-
-					return true
-				end
-			end
-
-			-- for _, subZone in ipairs(check) do
-				-- if currentSubZone == subZone then
-					-- if RQE.db.profile.debugLevel == "INFO+" then
-						-- print("Player is in the required subzone:", subZone)
-					-- end
-					-- return true -- Subzone matches
-				-- end
-			-- end
-
-			-- If no match in subzone checks
-			if RQE.db.profile.debugLevel == "INFO+" then
-				print("Player is not in any of the required subzones. Current SubZone:", currentSubZone)
-				print("Required SubZones:", table.concat(check, ", "))
-			end
-			return false
-		end
-
-		-- Handle single check + neededAmt directly
 		if #check > 0 then
-			for _, mapID in ipairs(check) do
-				if tostring(currentMapID) == tostring(mapID) then
+			for _, location in ipairs(check) do
+				local mapID = tonumber(location)
+				local matches = false
+				if mapID then
+					matches = mapID == tonumber(currentMapID)
+				elseif type(location) == "string" then
+					local expectedName = NormalizeZoneName(location)
+					matches = expectedName == currentSubZoneLower
+						or expectedName == currentZoneLower
+						or expectedName == currentRealZoneLower
+				end
+
+				if matches then
 					if RQE.db.profile.debugLevel == "INFO+" then
-						print("Player is in a required zone (MapID: " .. tostring(currentMapID) .. "). Advancing to the next quest step.")
+						print("Matched quest location:", location)
 					end
 					return true
 				end
 			end
-			-- If no match is found in the single check, return false
+
 			if RQE.db.profile.debugLevel == "INFO+" then
-				print("Player is not in any of the required zones from single check. Current MapID:", tostring(currentMapID))
-				print("Required MapID(s):", table.concat(check or {}, ", "))
+				print("No matching quest location for stepIndex:", stepIndex)
 			end
 			return false
 		end
