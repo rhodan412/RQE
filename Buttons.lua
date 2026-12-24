@@ -103,8 +103,7 @@ Shared button behavior, main-frame controls, quest-tracker menus, and secure que
 
 	-- Local function to create tooltip using ShowTooltip and HideTooltip
 	local function CreateTooltip(button, text)
-		-- Contribution already styles its own launcher; its companion capture
-		-- button keeps this marker when Contribution replaces the hover script.
+		-- Contribution styles its own launcher. Other header buttons use the shared control tooltip.
 		button.RQEControlTooltip = button ~= RQE.RQEContributionButton
 		-- Shows this control's tooltip while the pointer is over it.
 		button:SetScript("OnEnter", function(self) ShowTooltip(self, text) end)
@@ -1228,6 +1227,7 @@ Shared button behavior, main-frame controls, quest-tracker menus, and secure que
 		CreateTooltip(SearchButton, "Search by Quest ID")
 		CreateBorder(SearchButton)
 		if RQE.UI then RQE.UI:StyleIconButton(SearchButton, "Search") end
+		if RQE.QuestShoppingList then RQE.QuestShoppingList.CreateButton(RQEFrame, CreateBorder, CreateTooltip) end
 
 		return SearchButton
 	end
@@ -1287,53 +1287,6 @@ Shared button behavior, main-frame controls, quest-tracker menus, and secure que
 		return button
 	end
 
-	-- A one-click authoring capture for the currently supertracked quest.
-	-- The Contribution addon owns the per-quest SavedVariables and step attachment.
-	function RQE.Buttons.CreateContributionWaypointButton(RQEFrame)
-		local version = RQE.API and RQE.API.GameVersion
-		if not version or not (version.isRetail or version.isForever) then return end
-		if RQE.ContributionWaypointButton then return RQE.ContributionWaypointButton end
-
-		local button = CreateFrame("Button", nil, RQEFrame, "UIPanelButtonTemplate")
-		button:SetSize(18, 18)
-		button:SetText("W")
-		button:SetFrameStrata("MEDIUM")
-		button:SetFrameLevel(3)
-		button:SetPoint("TOPLEFT", RQE.RQEContributionButton, "TOPRIGHT", 3, 0)
-		button:Hide()
-		RQE.ContributionWaypointButton = button
-
-		-- Captures the supertracked waypoint.
-		button:SetScript("OnClick", function()
-			if not RQE_Contribution or not RQE_Contribution.CaptureSupertrackedWaypoint then return end
-			local _, message = RQE_Contribution.CaptureSupertrackedWaypoint()
-			if message then print("RQE Contribution: " .. message) end
-		end)
-		-- Refreshes the waypoint contribution button when the companion addon loads.
-		button:SetScript("OnEvent", function(self, _, addonName)
-			if addonName == "RQE_Contribution" then
-				self:UnregisterEvent("ADDON_LOADED")
-				RQE.Buttons.RefreshContributionWaypointButton()
-			end
-		end)
-		button:RegisterEvent("ADDON_LOADED")
-		CreateTooltip(button, "Capture Blizzard's next waypoint for the supertracked quest")
-		CreateBorder(button)
-		if RQE.UI then RQE.UI:StyleIconButton(button, "WaypointTarget") end
-		RQE.Buttons.RefreshContributionWaypointButton()
-		return button
-	end
-
-	-- Refreshes the contribution waypoint button.
-	function RQE.Buttons.RefreshContributionWaypointButton()
-		local button = RQE.ContributionWaypointButton
-		if not button then return end
-		local ready = IsContributionAddonLoaded() and RQE_Contribution
-			and type(RQE_Contribution.CaptureSupertrackedWaypoint) == "function"
-		button:SetShown(ready and true or false)
-		if RQE.Buttons.UpdateHeaderNavigation then RQE.Buttons.UpdateHeaderNavigation() end
-	end
-
 	-- Function to show, hide, and restyle the Contribution launcher when its editor becomes available
 	function RQE.Buttons.RefreshContributionButton()
 		local button = RQE.RQEContributionButton
@@ -1355,7 +1308,6 @@ Shared button behavior, main-frame controls, quest-tracker menus, and secure que
 		if RQE.Buttons.UpdateHeaderNavigation then
 			RQE.Buttons.UpdateHeaderNavigation()
 		end
-		RQE.Buttons.RefreshContributionWaypointButton()
 	end
 
 	-------------------------------------------------------
@@ -1507,6 +1459,7 @@ Shared button behavior, main-frame controls, quest-tracker menus, and secure que
 		if RQE.UI then RQE.UI:StyleIconButton(CloseButton, "Close") end
 		RQE.Buttons.CreateSettingsButton(RQEFrame)
 		RQE.Buttons.CreateTargetNPCButton(RQEFrame)
+		if RQE.QuestActions then RQE.QuestActions.CreatePreviousButton(RQEFrame, CreateBorder) end
 
 		return CloseButton
 	end
@@ -1645,7 +1598,8 @@ Shared button behavior, main-frame controls, quest-tracker menus, and secure que
 
 		NextStepButton:SetFrameStrata("MEDIUM")
 		NextStepButton:SetFrameLevel(3)
-		local anchor = RQE.TargetNPCButton:IsShown() and RQE.TargetNPCButton or RQE.SettingsButton or RQE.CloseButton
+		local anchor = RQE.PreviousQuestButton or (RQE.TargetNPCButton:IsShown() and RQE.TargetNPCButton)
+			or RQE.SettingsButton or RQE.CloseButton
 		NextStepButton:SetPoint("TOPRIGHT", anchor, "TOPLEFT", -3, 0)
 
 		-- Shows this control's tooltip while the pointer is over it.
@@ -1891,8 +1845,9 @@ Shared button behavior, main-frame controls, quest-tracker menus, and secure que
 		if not (mainFrame and header and title) then return end
 		local row = RQE.Buttons.CreateHeaderNavigationRow(mainFrame)
 		local themed = RQE.UI and RQE.UI:IsEnabled()
-		local navigationAnchor = RQE.TargetNPCButton and RQE.TargetNPCButton:IsShown()
-			and RQE.TargetNPCButton or RQE.SettingsButton or RQE.CloseButton
+		local navigationAnchor = RQE.PreviousQuestButton
+			or (RQE.TargetNPCButton and RQE.TargetNPCButton:IsShown() and RQE.TargetNPCButton)
+			or RQE.SettingsButton or RQE.CloseButton
 		local prevButton, nextButton = RQE.PrevStepButton, RQE.NextStepButton
 		local backButton, forwardButton = RQE.HeaderWaypointBackButton, RQE.HeaderWaypointForwardButton
 		local status = RQE.HeaderWaypointStatus
@@ -1901,14 +1856,14 @@ Shared button behavior, main-frame controls, quest-tracker menus, and secure que
 		local leftWidth, rightWidth = 0, 0
 		local leftAnchor = header
 		for _, key in ipairs({ "ClearButton", "RWButton", "SearchButton",
-			"RQEContributionButton", "ContributionWaypointButton" }) do
+			"RQEContributionButton", "ShoppingListButton" }) do
 			local button = RQE[key]
 			if button and button:IsShown() then
 				leftWidth = leftWidth + (leftWidth > 0 and 3 or 0) + button:GetWidth()
 				leftAnchor = button
 			end
 		end
-		for _, key in ipairs({ "CloseButton", "SettingsButton", "TargetNPCButton" }) do
+		for _, key in ipairs({ "CloseButton", "SettingsButton", "TargetNPCButton", "PreviousQuestButton" }) do
 			local button = RQE[key]
 			if button and button:IsShown() then
 				rightWidth = rightWidth + (rightWidth > 0 and 3 or 0) + button:GetWidth()
@@ -2024,10 +1979,30 @@ Shared button behavior, main-frame controls, quest-tracker menus, and secure que
 	-- groups. Waypoint controls close the gap left by hidden step controls.
 	function RQE.Buttons.UpdateHeaderNavigation()
 		if RQE.ProfileApplyPending and not RQE.ApplyingProfile then return end
+		-- Follow the visible Step Editor after companion loading and after a theme restores native anchors.
+		local shopping, editor = RQE.ShoppingListButton, RQE.RQEContributionButton
+		local leftAnchor = editor and editor:IsShown() and editor or RQE.SearchButton
+		if shopping and leftAnchor then
+			local _, neighbor = shopping:GetPoint(1)
+			if neighbor ~= leftAnchor then
+				shopping:ClearAllPoints()
+				shopping:SetPoint("TOPLEFT", leftAnchor, "TOPRIGHT", 3, 0)
+			end
+		end
 		local closeButton = RQE.CloseButton
 		local settingsButton = RQE.SettingsButton
 		local targetButton = RQE.TargetNPCButton
 		local navigationAnchor = targetButton and targetButton:IsShown() and targetButton or settingsButton or closeButton
+		local previousQuest = RQE.PreviousQuestButton
+		if previousQuest and navigationAnchor then
+			-- Restoring Basic can clear the anchor even when the neighboring button is unchanged.
+			local _, neighbor = previousQuest:GetPoint(1)
+			if neighbor ~= navigationAnchor then
+				previousQuest:ClearAllPoints()
+				previousQuest:SetPoint("TOPRIGHT", navigationAnchor, "TOPLEFT", -3, 0)
+			end
+			navigationAnchor = previousQuest
+		end
 		local prevButton = RQE.PrevStepButton
 		local nextButton = RQE.NextStepButton
 		if not closeButton or not prevButton or not nextButton then return end
