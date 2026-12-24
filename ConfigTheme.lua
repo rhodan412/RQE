@@ -1164,6 +1164,7 @@ Shared configuration presentation, custom controls, option composition, and Sett
 		placeOption(tracking.args, source, used, "enableNearestSuperTrackCampaign", "Prefer campaign quests at max level", 3, 1.9)
 		placeOption(tracking.args, source, used, "enableNearestSuperTrackCampaignLevelingOnly", "Prefer campaign quests while leveling", 4, 2.05)
 		placeOption(tracking.args, source, used, "enableQuestTypeDisplay", "Quest-type badges", 5, 1.3)
+		if RQE.QuestGuidance then RQE.QuestGuidance.AddOptions(tracking.args) end
 
 		local actions = createOptionGroup("MacroAction", "Integrations & Actions", 5)
 		placeOption(actions.args, source, used, "enableTomTomCompatibility", "TomTom waypoints", 1, 1.3)
