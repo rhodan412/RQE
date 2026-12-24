@@ -1282,7 +1282,6 @@ Retail main quest helper layout, interactions, persistence, and separate-focus U
 	RQE.Buttons.CreateRWButton(RQEFrame)
 	RQE.Buttons.CreateSearchButton(RQEFrame)
 	RQE.Buttons.CreateContributionButton(RQEFrame)
-	RQE.Buttons.CreateContributionWaypointButton(RQEFrame)
 	-- RQE.Buttons.CreateQMButton(RQEFrame) -- Disabled: QF no longer controls the redesigned quest/objective trackers.
 	RQE.Buttons.CreateCloseButton(RQEFrame)
 	-- RQE.Buttons.CreateMaximizeButton(RQEFrame, RQE.originalWidth, RQE.originalHeight, RQE.content, ScrollFrame, slider)
@@ -1498,6 +1497,9 @@ Retail main quest helper layout, interactions, persistence, and separate-focus U
 		local questTitle = RQE.API.GetTitleForQuestID(questID)
 		GameTooltip:SetText(questTitle)
 		RQE.API.AddFrameQuestTooltipWarbandStatus(GameTooltip, questID)
+		local objectivesInfo = RQE.API.GetQuestObjectives(questID)
+		local covered = RQE.QuestHelpTooltip and
+			RQE.QuestHelpTooltip.Add(GameTooltip, questID, nil, questData, objectivesInfo)
 
 		GameTooltip:AddLine(" ")
 
@@ -1528,20 +1530,12 @@ Retail main quest helper layout, interactions, persistence, and separate-focus U
 		GameTooltip:AddLine(" ")
 
 		-- Add objectives
-		local objectivesInfo = RQE.API.GetQuestObjectives(questID)
-		if objectivesInfo and #objectivesInfo > 0 then
+		if not covered and objectivesInfo and #objectivesInfo > 0 then
 			GameTooltip:AddLine("Objectives:")
-
-			-- Concatenate objectives into a string and colorize
-			local objectivesText = ""
-			for _, objective in ipairs(objectivesInfo) do
-				objectivesText = objectivesText .. objective.text .. "\n"
-			end
-
 			local colorizedObjectives = RQE.colorizeObjectives(questID)
 			GameTooltip:AddLine(colorizedObjectives, 1, 1, 1, true)  -- true for wrap
 			GameTooltip:AddLine(" ")
-		else
+		elseif not covered then
 			-- Searched quest (or API has no objectives): use DB fallback
 			if questData and questData.objectivesQuestText and questData.objectivesQuestText[1] then
 				GameTooltip:AddLine("Objectives:")
@@ -1618,7 +1612,8 @@ Retail main quest helper layout, interactions, persistence, and separate-focus U
 		end
 
 		GameTooltip:AddLine(" ")
-		GameTooltip:AddDoubleLine(" ", "Quest ID: " .. questID, 1, 1, 1, 0.49, 1, 0.82) -- Aquamarine
+		local coverage = RQE.QuestGuidance and RQE.QuestGuidance.TooltipText(questID, questData)
+		GameTooltip:AddDoubleLine(coverage or " ", "Quest ID: " .. questID, 1, 1, 1, 0.49, 1, 0.82)
 		GameTooltip:Show()
 		RQE.UI:ApplyTooltipBackground(tooltipKind)
 	end
