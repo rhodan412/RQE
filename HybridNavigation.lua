@@ -338,6 +338,23 @@ function RQE:StartHybridPeriodicChecks(newlyFocusedQuestID)
 	if settleAt then self:QueueHybridPeriodicChecks("aura-settle", math.max(0.01, settleAt - self.API.Client.GetTime())) end
 end
 
+-- Reuse or repair automatic DB guidance, leaving direction routes to the normal waypoint resolver.
+function RQE:MaintainHybridWaypoint(questID)
+	local state = navigationState()
+	if not state or (questID and tonumber(questID) ~= state.questID) then return false end
+	if self.API.Client.InCombatLockdown() or not RQEFrame:IsShown() then return true end
+	if self:IsCoordblockWaypointProtected() or self:IsManualFlightMasterWaypointProtected() then return true end
+	if self.db.profile.enableTravelSuggestions and self.NearestFlightMasterSet then return true end
+	if self.SyncCoordOrderWaypoint and self:SyncCoordOrderWaypoint() then return true end
+	-- Authored local hotspots already take priority over Blizzard's portal directions.
+	if self.PreferSameMapHotspotWaypoint and self:PreferSameMapHotspotWaypoint(state.questID) then return true end
+	local direction = self.API.Client.C_QuestLog.GetNextWaypointText(state.questID)
+	if not direction or direction == "" then
+		return self.EnsureWaypointForSupertracked and self:EnsureWaypointForSupertracked() == true or false
+	end
+	return false
+end
+
 -- Return the displayed Hybrid step for explicit waypoint requests without evaluating progression.
 function RQE:ActivateHybridWaypoint(manual)
 	local state = navigationState()
