@@ -1,29 +1,33 @@
 # Rhodan's Quest Explorer (RQE)
 
-RQE is a quest helper and tracker for World of Warcraft. It brings the next objective, a waypoint, and practical step-by-step guidance together for quests supported by its database.
+Rhodan's Quest Explorer is a World of Warcraft add-on. It pairs a **Quest Tracker** for the quests you're watching with a **Quest Helper** for the one you're working on. Choose a quest to see its objectives, where to go, and any instructions RQE has for the current step.
 
 [Download on CurseForge](https://www.curseforge.com/wow/addons/rqe-rhodans-quest-explorer) · [Wiki / player guide](https://github.com/rhodan412/RQE/wiki) · [Watch the overview](https://www.youtube.com/watch?v=JKvJi32zfag) · [Report an issue](https://github.com/rhodan412/RQE/issues)
 
-![RQE's Quest Helper, NPC and object previews, and Quest Tracker](https://raw.githubusercontent.com/rhodan412/RQE/main/.github/images/questing-at-a-glance.png)
+[![Olemba Seed Oil at 29 and 30 seeds, with the Olemba Cone, Rakoria and three Tracker guidance labels](https://raw.githubusercontent.com/rhodan412/RQE/main/.github/images/12.1.7.0/RQE-Questing-at-a-Glance.png)](https://raw.githubusercontent.com/rhodan412/RQE/main/.github/images/12.1.7.0/RQE-Questing-at-a-Glance.png)
 
-*Hover a highlighted NPC or object name in a quest step to see what you are looking for. The Quest Helper and Quest Tracker keep the route and objectives in view.*
+*One seed left? The Object Viewer shows what to look for. Once you have all 30, the Quest Helper points you to Rakoria for the turn-in.*
+
+**RQE 12.1.7.0 preview** · Earlier versions may lack the guidance labels, personal notes, return button, or shopping list.
 
 ## What RQE helps you do
 
-- **Follow guided quest steps.** Read the current objective, location, and instructions for supported quests. Move between steps manually when needed.
-- **Find the next destination.** Follow map waypoints and coordinates associated with the active step.
-- **Track progress.** Keep quest objectives visible in the Quest Helper and Quest Tracker, and search for a quest even when it is not currently tracked.
+- **Follow a quest.** See the next objective, directions and available waypoints. Scroll through a long step or switch steps manually.
+- **Pick up where you left off.** Hover over **Return to Previous Quest** in the Quest Helper header to check the quest name and ID. Click the curved arrow to return if that quest is still available.
+- **Choose what to track.** Search your quest log, select a campaign, or keep the Tracker up to date as you change zones.
+- **Save a reminder.** Attach a personal note to a quest and read it on any of your characters.
+- **Plan a supply run.** Check what you're missing for a step, a quest, or all tracked quests. You can send selected shortages to Auctionator.
 - **Follow live scenarios on Retail.** See Torghast, Delve, and timed-event stages inside the Quest Tracker, with Blizzard's progress displays and hover details.
 - **Watch recipes and achievements.** See tracked profession recipes with their required materials and current counts, alongside achievement criteria and numeric progress.
-- **Recognize NPCs and objects.** Mouse over linked names in step descriptions to open a movable preview. Zoom or pan the view when you need a closer look.
+- **Recognize NPCs and objects.** Hover over linked names to preview them. Click a 3D object link to inspect the model from another angle.
 - **Use quest-aware controls.** Access helpful targeting and quest-item macros where a step provides them. RQE can update its macro button when a needed quest item becomes available.
-- **Choose your layout.** Move, resize, or lock the main frames; reorder and collapse Quest Tracker sections; adjust fonts, colors, previews, and the Azure & Gold theme in settings.
+- **Choose your layout.** Move, resize, or lock the main frames. Reorder and collapse Tracker sections, or adjust fonts, colors, previews, and themes.
 - **Find a group.** Use the quest interface to find groups for eligible quests.
 
 ## Get started
 
 1. [Install RQE from CurseForge](https://www.curseforge.com/wow/addons/rqe-rhodans-quest-explorer) for your WoW client and enable the addon.
-2. Track or search for a quest to view its information in RQE. Quests with authored guidance show a sequence of steps and waypoints.
+2. Supertrack a quest in WoW to focus it in the Quest Helper. To look up a quest outside your log, use the Helper's magnifying glass.
 3. Type `/rqe` in chat to see the available commands. Use `/rqe config` for settings or `/rqe toggle` to show or hide the Quest Helper.
 
 RQE has addon builds for Retail, Classic Era/Season of Discovery, Classic Forever, and TBC Anniversary. Guided step coverage varies by quest.
@@ -34,7 +38,61 @@ RQE has addon builds for Retail, Classic Era/Season of Discovery, Classic Foreve
 | --- | --- |
 | [![Watch the RQE overview](https://github.com/user-attachments/assets/646aaa29-921c-432a-9371-23b054c0669f)](https://www.youtube.com/watch?v=JKvJi32zfag) | [![Watch RQE search Wowhead and Warcraft Wiki](https://github.com/user-attachments/assets/94117e37-7fbf-4d2d-996d-99f303f3ea0e)](https://www.youtube.com/watch?v=0jAIiBSai3I) |
 
-RQE can link tracked quests to Wowhead and Warcraft Wiki and help you inspect quest lines, tooltips, and quest-giver locations.
+## Questing with RQE
+
+### Read the current step
+
+Hover over a quest's name or ID for objectives, rewards, and help with the current step. For a long instruction, drag the blue scroll bar inside the step panel. The [guidance label](https://github.com/rhodan412/RQE/wiki/Quest-Helper-and-Tracker#guidance-coverage) tells you what to expect. **Guided** means RQE has instructions or a destination. **Live** means Blizzard supplies directions for the active quest. **Partial** means RQE lists the quest but has no directions to show right now.
+
+| Quest context and guided steps | Guidance coverage |
+| --- | --- |
+| [![The Voidspire rewards and two views of the scrollable Gasping Plea step](https://raw.githubusercontent.com/rhodan412/RQE/main/.github/images/12.1.7.0/RQE-Quest-Context-and-Guided-Steps.png)](https://raw.githubusercontent.com/rhodan412/RQE/main/.github/images/12.1.7.0/RQE-Quest-Context-and-Guided-Steps.png) | [![Live, Guided and Partial above three sets of Tracker objectives](https://raw.githubusercontent.com/rhodan412/RQE/main/.github/images/12.1.7.0/RQE-Quest-Guidance-Coverage.png)](https://raw.githubusercontent.com/rhodan412/RQE/main/.github/images/12.1.7.0/RQE-Quest-Guidance-Coverage.png) |
+
+### Find a quest or its giver
+
+Use **Search** in the Tracker to find quests in your log and **Restore** to return to your previous list. The [filter menu](https://github.com/rhodan412/RQE/wiki/Quest-Helper-and-Tracker#quest-tracker-filters) lets you choose quests once or keep a category up to date automatically. Right-click a quest to copy a Wowhead link or a Warcraft Wiki search address.
+
+| Tracker search and reference links | Compact tracking filters |
+| --- | --- |
+| [![Searching for Booterang in the Tracker, copying a Wowhead link and opening filters](https://raw.githubusercontent.com/rhodan412/RQE/main/.github/images/12.1.7.0/RQE-Find-Quests-and-References.png)](https://raw.githubusercontent.com/rhodan412/RQE/main/.github/images/12.1.7.0/RQE-Find-Quests-and-References.png) | [![Quest counts, automatic tracking, campaign choices and more filters](https://raw.githubusercontent.com/rhodan412/RQE/main/.github/images/12.1.7.0/RQE-Track-Quests-from-Compact-Filters.png)](https://raw.githubusercontent.com/rhodan412/RQE/main/.github/images/12.1.7.0/RQE-Track-Quests-from-Compact-Filters.png) |
+
+The **Quest Helper** can also [look up a quest outside your log](https://github.com/rhodan412/RQE/wiki/Getting-Started#find-a-quest-giver). Search RQE's database by ID, title, description, or objective. If you're eligible and the quest has pickup details, preview the giver and use the Magic Button to target them nearby. Optional TomTom integration adds the arrow. You still need to accept the quest in the game.
+
+<details>
+<summary>See the search for A Bulwark Remade and the route to Alonsus Faol</summary>
+
+[![Quest 86833 in the Search Frame, then the pickup step with Alonsus Faol, the Magic Button and TomTom arrow](https://raw.githubusercontent.com/rhodan412/RQE/main/.github/images/12.1.7.0/RQE-Look-Up-a-Quest-Beyond-Your-Log-Two-Panels.png)](https://raw.githubusercontent.com/rhodan412/RQE/main/.github/images/12.1.7.0/RQE-Look-Up-a-Quest-Beyond-Your-Log-Two-Panels.png)
+
+</details>
+
+### Check progress and save a reminder
+
+In *It's Called Silvermoon*, the quest asks for 10 Brilliant Silver Ore. With 3 collected, **What am I missing?** shows **7 left**, and the step tells you to collect 7. To leave yourself a tip, right-click the quest ID or name, choose **Create Personal Note**, then **Save**. Hover over the quest again to read the note on any character.
+
+| What am I missing? | Personal quest notes |
+| --- | --- |
+| [![The tooltip and current step agree that 7 Brilliant Silver Ore remain](https://raw.githubusercontent.com/rhodan412/RQE/main/.github/images/12.1.7.0/RQE-What-Am-I-Missing.png)](https://raw.githubusercontent.com/rhodan412/RQE/main/.github/images/12.1.7.0/RQE-What-Am-I-Missing.png) | [![Creating a Gasping Plea reminder and reading it in the quest tooltip](https://raw.githubusercontent.com/rhodan412/RQE/main/.github/images/12.1.7.0/RQE-Personal-Quest-Notes.png)](https://raw.githubusercontent.com/rhodan412/RQE/main/.github/images/12.1.7.0/RQE-Personal-Quest-Notes.png) |
+
+### Make a shopping list
+
+Click the **bag** in the Quest Helper or choose **Quest Shopping List** from a quest's right-click menu. Compare **Have**, **Need**, and **Missing** for **This quest**, **Current step**, or **Tracked quests**. With Auctionator installed, [send selected items to a temporary search](https://github.com/rhodan412/RQE/wiki/Quest-Shopping-List#search-with-auctionator) at the Auction House for just the missing amounts. You choose what to buy.
+
+<details>
+<summary>Compare all three lists and see the temporary Auctionator search</summary>
+
+[![All three Quest Shopping List views, with 16 Argentleaf and 7 Brilliant Silver Ore missing across two quests](https://raw.githubusercontent.com/rhodan412/RQE/main/.github/images/12.1.7.0/RQE-Quest-Shopping-List.png)](https://raw.githubusercontent.com/rhodan412/RQE/main/.github/images/12.1.7.0/RQE-Quest-Shopping-List.png)
+
+[![Auctionator Shopping results for 16 Argentleaf and 7 Brilliant Silver Ore in RQE (temporary)](https://raw.githubusercontent.com/rhodan412/RQE/main/.github/images/12.1.7.0/RQE-Auctionator-Integration.png)](https://raw.githubusercontent.com/rhodan412/RQE/main/.github/images/12.1.7.0/RQE-Auctionator-Integration.png)
+
+</details>
+
+### Inspect a quest target
+
+Hover over a linked NPC or click a supported 3D object link. Drag the model to reposition it, **Shift-drag** to rotate, and use the mouse wheel to zoom. The center arrow restores the front view and keeps your zoom and position. See [NPC and object previews](https://github.com/rhodan412/RQE/wiki/NPC-and-Object-Previews) for the controls.
+
+| Interactive NPC Viewer | Interactive 3D Object Viewer |
+| --- | --- |
+| [![Peculiar Fish in its initial, rotated and close-up views](https://raw.githubusercontent.com/rhodan412/RQE/main/.github/images/12.1.7.0/RQE-Interactive-NPC-Viewer.png)](https://raw.githubusercontent.com/rhodan412/RQE/main/.github/images/12.1.7.0/RQE-Interactive-NPC-Viewer.png) | [![Olemba Cones in the original view, from above and zoomed in](https://raw.githubusercontent.com/rhodan412/RQE/main/.github/images/12.1.7.0/RQE-Interactive-3D-Object-Viewer.png)](https://raw.githubusercontent.com/rhodan412/RQE/main/.github/images/12.1.7.0/RQE-Interactive-3D-Object-Viewer.png) |
 
 ## More examples
 
@@ -95,22 +153,14 @@ Click a panel to view it at full size. The [player guide](https://github.com/rho
 
 ### More quest tools in action
 
-These examples show group search, quest lookup beyond your log, and live dungeon objectives. Click an image to view it at full size.
+Use the group control to find a party for an eligible world quest. In a dungeon, follow the boss objectives in the Tracker.
 
-| Find a group for a world quest | Look up a quest beyond your log |
+| Find a group for a world quest | Dungeon objectives in play |
 | --- | --- |
-| [![RQE group control and matching Premade Group listings for a world quest](https://github.com/user-attachments/assets/780e8ed6-11df-48c3-af64-78d7483f0ad3)](https://github.com/user-attachments/assets/780e8ed6-11df-48c3-af64-78d7483f0ad3) | [![RQE searching for a quest beyond the character's quest log](https://github.com/user-attachments/assets/c9ac9ae5-7b61-41a0-a16f-7e4d524832b8)](https://github.com/user-attachments/assets/c9ac9ae5-7b61-41a0-a16f-7e4d524832b8) |
-
-**Dungeon objectives in play**
-
-[![RQE tracking live Windrunner Spire dungeon boss objectives](https://github.com/user-attachments/assets/cec1a32b-bb63-47e2-8167-b7845d257bc4)](https://github.com/user-attachments/assets/cec1a32b-bb63-47e2-8167-b7845d257bc4)
+| [![RQE group control and matching Premade Group listings for a world quest](https://github.com/user-attachments/assets/780e8ed6-11df-48c3-af64-78d7483f0ad3)](https://github.com/user-attachments/assets/780e8ed6-11df-48c3-af64-78d7483f0ad3) | [![RQE tracking live Windrunner Spire dungeon boss objectives](https://github.com/user-attachments/assets/cec1a32b-bb63-47e2-8167-b7845d257bc4)](https://github.com/user-attachments/assets/cec1a32b-bb63-47e2-8167-b7845d257bc4) |
 
 <details>
-<summary>More illustrated features: quest context, search, and settings</summary>
-
-| Quest context and guided steps | Search, filters, and references |
-| --- | --- |
-| ![Quest Helper and Tracker context](https://raw.githubusercontent.com/rhodan412/RQE/main/.github/images/quest-context-and-guided-steps.png) | ![Quest search, filters, and reference links](https://github.com/user-attachments/assets/f9faa7fc-4b6e-4a00-b5a6-ad1a5500245a) |
+<summary>See frame settings, fonts, and profiles</summary>
 
 ![RQE frame, font, and profile settings](https://github.com/user-attachments/assets/c581fe08-874f-4eae-8009-19be32341c67)
 
@@ -136,7 +186,7 @@ In *The Ghostfish*, the caught item must be used quickly. This example shows RQE
 - [Tracked quests and waypoints](https://github.com/user-attachments/assets/13f32e34-e4ea-48d8-848c-681059b0180c)
 - [Switching between Blizzard's tracker and RQE's tracker](https://github.com/user-attachments/assets/6cd710e2-54c2-4452-a5ae-904b244751b6)
 - [Additional quest tooltips](https://github.com/user-attachments/assets/d0ce9e53-3db8-42a6-a7f6-4ffc71ce5968)
-- [Quest search filters](https://github.com/user-attachments/assets/fa2af154-6c85-406d-bff3-496d132bfa20)
+- [Quest search filters](https://raw.githubusercontent.com/rhodan412/RQE/main/.github/images/12.1.7.0/RQE-Track-Quests-from-Compact-Filters.png)
 - [Mythic/Scenario Mode](https://github.com/user-attachments/assets/bcb934dd-d354-407d-882d-a3943d0894cb)
 - [Spell and item cooldowns on the macro button](https://github.com/user-attachments/assets/7faca85a-6175-4422-b279-e5779c15f890)
 - [Extra Action Button support](https://github.com/user-attachments/assets/93a13e45-9a17-435f-b9c1-e578705f1638)
