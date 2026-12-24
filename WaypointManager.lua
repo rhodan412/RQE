@@ -249,6 +249,7 @@ Waypoint creation, quest-route resolution, provider integration, and map-pin man
 		if self.CanRunHybridNavigation and self:CanRunHybridNavigation() then
 			if not self.db.profile.autoClickWaypointButton then return end
 			if self:IsHybridManualStepPreview(questID) then return self:ActivateHybridWaypoint(false) end
+			if self:MaintainHybridWaypoint(questID) then return end
 		end
 
 		-- If the player manually selected a step, create the waypoint from that displayed step only.
