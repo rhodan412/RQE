@@ -249,6 +249,7 @@ TBC waypoint routing, provider compatibility, map pins, and quest-aware coordina
 			if self:IsHybridManualStepPreview(self.API.GetSuperTrackedQuestID()) then
 				return self:ActivateHybridWaypoint(false)
 			end
+			if self:MaintainHybridWaypoint(questID) then return end
 		end
 		local hybridToken = self.GetHybridCallbackToken and self:GetHybridCallbackToken()
 		-- Search previews own navigation even while another log quest remains supertracked.
